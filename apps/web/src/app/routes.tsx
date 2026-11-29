@@ -47,6 +47,7 @@ import { NAVIGATION_ITEMS, type NavigationItem } from '@/lib/navigation';
 interface AppRoutesProps {
   account: AccountSummary;
   onSignOut: (all: boolean) => Promise<void>;
+  onAccountRefresh: () => void;
 }
 
 function NotFoundPage() {
@@ -68,7 +69,7 @@ function NotFoundPage() {
   );
 }
 
-export function AppRoutes({ account, onSignOut }: AppRoutesProps) {
+export function AppRoutes({ account, onSignOut, onAccountRefresh }: AppRoutesProps) {
   const planned = NAVIGATION_ITEMS.filter(
     (item: NavigationItem) => item.availability !== 'available',
   );
@@ -114,7 +115,13 @@ export function AppRoutes({ account, onSignOut }: AppRoutesProps) {
       <Route path="/integracao" element={<IntegrationPage />} />
       <Route
         path="/configuracoes"
-        element={<SettingsPage account={account} onSignOut={onSignOut} />}
+        element={
+          <SettingsPage
+            account={account}
+            onSignOut={onSignOut}
+            onAccountRefresh={onAccountRefresh}
+          />
+        }
       />
       {planned.map((item) => (
         <Route key={item.key} path={item.path} element={<PlannedPage item={item} />} />

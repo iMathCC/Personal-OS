@@ -446,6 +446,10 @@ export function completeUserSetupStatement(input: {
     WHERE id = ${input.id} AND setup_completed_at IS NULL`;
 }
 
+export function updateUserTimezoneStatement(id: string, timezone: string, updatedAt: string): SQL {
+  return sql`UPDATE users SET timezone = ${timezone}, updated_at = ${updatedAt} WHERE id = ${id}`;
+}
+
 export function renamePasskeyStatement(id: string, userId: string, name: string): SQL {
   return sql`UPDATE passkeys SET name = ${name} WHERE id = ${id} AND user_id = ${userId}`;
 }

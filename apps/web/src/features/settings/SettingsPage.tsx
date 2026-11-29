@@ -1,4 +1,5 @@
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
+import { isValidIanaTimezone } from '@personal-os/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, authApi } from '@/lib/api';
 import { ErrorPanel, LoadingPanel } from '@/components/states';
@@ -11,6 +12,11 @@ import type { PasskeyDto, RecoveryStatusDto } from '@personal-os/shared';
 interface SettingsPageProps {
   account: AccountSummary;
   onSignOut: (all: boolean) => Promise<void>;
+  onAccountRefresh: () => void;
+}
+
+function safeTimezone(timezone: string): string {
+  return isValidIanaTimezone(timezone) ? timezone : 'UTC';
 }
 
 function detailLabel(value: string | null, timezone: string): string {
@@ -18,7 +24,7 @@ function detailLabel(value: string | null, timezone: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'Não registrado';
   return new Intl.DateTimeFormat('pt-BR', {
-    timeZone: timezone,
+    timeZone: safeTimezone(timezone),
     dateStyle: 'short',
     timeStyle: 'short',
   }).format(date);
@@ -32,10 +38,20 @@ function errorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-export function SettingsPage({ account, onSignOut }: SettingsPageProps) {
+export function SettingsPage({ account, onSignOut, onAccountRefresh }: SettingsPageProps) {
   const { state, reload, revoke } = useSessions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const timezoneInvalid = !isValidIanaTimezone(account.user.timezone);
+  const [timezoneDraft, setTimezoneDraft] = useState(account.user.timezone);
+  const [prevTimezone, setPrevTimezone] = useState(account.user.timezone);
+  const [timezoneBusy, setTimezoneBusy] = useState(false);
+  const [timezoneNotice, setTimezoneNotice] = useState<string | null>(null);
+
+  if (account.user.timezone !== prevTimezone) {
+    setPrevTimezone(account.user.timezone);
+    setTimezoneDraft(account.user.timezone);
+  }
 
   const [passkeys, setPasskeys] = useState<PasskeyDto[] | null>(null);
   const [passkeysError, setPasskeysError] = useState<string | null>(null);
@@ -192,6 +208,26 @@ export function SettingsPage({ account, onSignOut }: SettingsPageProps) {
     }
   }
 
+  async function handleTimezoneSave(): Promise<void> {
+    const next = timezoneDraft.trim();
+    if (!isValidIanaTimezone(next)) {
+      setError('Informe um fuso horário IANA válido, por exemplo America/Sao_Paulo (sem acento).');
+      return;
+    }
+    setTimezoneBusy(true);
+    setError(null);
+    setTimezoneNotice(null);
+    try {
+      await authApi.updateProfile({ timezone: next });
+      setTimezoneNotice('Fuso horário atualizado.');
+      onAccountRefresh();
+    } catch (e) {
+      setError(errorMessage(e, 'Não foi possível atualizar o fuso horário.'));
+    } finally {
+      setTimezoneBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-8">
       <header>
@@ -212,6 +248,25 @@ export function SettingsPage({ account, onSignOut }: SettingsPageProps) {
           {error}
         </p>
       ) : null}
+      {timezoneNotice ? (
+        <p role="status" className="text-sm text-primary">
+          {timezoneNotice}
+        </p>
+      ) : null}
+      {timezoneInvalid ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
+        >
+          <p className="font-medium text-destructive">Fuso horário inválido na configuração</p>
+          <p className="mt-1 text-muted-foreground">
+            O valor salvo (<span className="font-mono">{account.user.timezone}</span>) não é um
+            identificador IANA válido. Corrija para um valor como{' '}
+            <span className="font-mono">America/Sao_Paulo</span> (sem acento) para restaurar a
+            formatação de datas.
+          </p>
+        </div>
+      ) : null}
 
       <section className="rounded-xl border bg-card p-5 shadow-sm">
         <h2 className="font-display text-xl font-semibold">Conta</h2>
@@ -222,7 +277,31 @@ export function SettingsPage({ account, onSignOut }: SettingsPageProps) {
           </div>
           <div>
             <dt className="text-muted-foreground">Fuso horário</dt>
-            <dd className="font-medium">{account.user.timezone}</dd>
+            <dd className="font-medium">
+              <span className={timezoneInvalid ? 'text-destructive' : undefined}>
+                {account.user.timezone}
+              </span>
+            </dd>
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+              <label className="flex-1 text-sm">
+                <span className="sr-only">Corrigir fuso horário IANA</span>
+                <input
+                  className="min-h-11 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                  value={timezoneDraft}
+                  onChange={(e) => setTimezoneDraft(e.target.value)}
+                  placeholder="America/Sao_Paulo"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+              <Button
+                variant="outline"
+                disabled={timezoneBusy}
+                onClick={() => void handleTimezoneSave()}
+              >
+                {timezoneBusy ? 'Salvando…' : 'Salvar fuso horário'}
+              </Button>
+            </div>
           </div>
           <div>
             <dt className="text-muted-foreground">Passkeys</dt>
