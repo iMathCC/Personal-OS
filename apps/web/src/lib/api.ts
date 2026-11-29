@@ -150,6 +150,8 @@ import {
   type ObservationDto,
   type SeriesQuery,
   type SessionDto,
+  type PasskeyDto,
+  type RecoveryStatusDto,
   type StudiesDashboardData,
   type StudiesSeriesData,
   type StudySessionDto,
@@ -217,6 +219,9 @@ function isProtectedPath(path: string): boolean {
   if (path === '/auth/me' || path === '/auth/sessions') return true;
   if (path === '/auth/logout' || path === '/auth/logout-all') return true;
   if (path.startsWith('/auth/sessions/')) return true;
+  if (path.startsWith('/auth/passkeys')) return true;
+  if (path.startsWith('/auth/reauth')) return true;
+  if (path === '/auth/recovery/status' || path.startsWith('/auth/recovery/regenerate')) return true;
   // Módulos com dados privados: um 401 aqui encerra a sessão local.
   return (
     path.startsWith('/studies/') ||
@@ -426,6 +431,41 @@ export const authApi = {
     credential: RegistrationResponseJSON;
     passkeyName: string;
   }) => mutate<{ registered: boolean }>('/auth/recovery/register/verify', input),
+
+  reauthOptions: () =>
+    mutate<{ challengeId: string; options: PublicKeyCredentialRequestOptionsJSON }>(
+      '/auth/reauth/options',
+      {},
+    ),
+  reauthVerify: (input: { challengeId: string; credential: AuthenticationResponseJSON }) =>
+    mutate<{ reauthenticatedAt: string }>('/auth/reauth/verify', input),
+
+  passkeys: () => read<PasskeyDto[]>('/auth/passkeys'),
+  passkeyAddOptions: () =>
+    mutate<{ challengeId: string; options: PublicKeyCredentialCreationOptionsJSON }>(
+      '/auth/passkeys/add/options',
+      {},
+    ),
+  passkeyAddVerify: (input: {
+    challengeId: string;
+    credential: RegistrationResponseJSON;
+    passkeyName: string;
+  }) => mutate<PasskeyDto>('/auth/passkeys/add/verify', input),
+  passkeyRename: (id: string, name: string) =>
+    mutate<{ renamed: boolean }>(`/auth/passkeys/${encodeURIComponent(id)}`, { name }, {}, 'PATCH'),
+  passkeyRemove: (id: string) =>
+    remove<{ removed: boolean }>(`/auth/passkeys/${encodeURIComponent(id)}`),
+
+  recoveryStatus: () => read<RecoveryStatusDto>('/auth/recovery/status'),
+  recoveryRegeneratePrepare: () =>
+    mutate<{ rotationId: string; expiresAt: string; recoveryCodes: string[] }>(
+      '/auth/recovery/regenerate/prepare',
+      {},
+    ),
+  recoveryRegenerateConfirm: (input: { rotationId: string; saved: true }) =>
+    mutate<{ confirmed: boolean }>('/auth/recovery/regenerate/confirm', input),
+  recoveryRegenerateCancel: (rotationId: string) =>
+    mutate<{ cancelled: boolean }>('/auth/recovery/regenerate/cancel', { rotationId }),
 };
 
 export interface StudySessionsQuery {

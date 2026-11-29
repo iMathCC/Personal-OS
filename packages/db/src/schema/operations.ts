@@ -15,7 +15,12 @@ export const AUDIT_ACTIONS = [
   'setup',
   'recovery',
   'passkey_add',
+  'passkey_rename',
+  'passkey_remove',
   'session_revoke',
+  'recovery_regenerate_prepare',
+  'recovery_regenerate_confirm',
+  'recovery_regenerate_cancel',
 ] as const;
 
 export const AUDIT_ACTOR_TYPES = ['user', 'system', 'job', 'integration'] as const;
@@ -126,7 +131,7 @@ export const auditLog = sqliteTable(
   (table) => [
     check(
       'audit_log_action',
-      sql`${table.action} IN ('create', 'update', 'delete', 'restore', 'login', 'logout', 'export', 'import', 'purge', 'setup', 'recovery', 'passkey_add', 'session_revoke')`,
+      sql`${table.action} IN ('create', 'update', 'delete', 'restore', 'login', 'logout', 'export', 'import', 'purge', 'setup', 'recovery', 'passkey_add', 'passkey_rename', 'passkey_remove', 'session_revoke', 'recovery_regenerate_prepare', 'recovery_regenerate_confirm', 'recovery_regenerate_cancel')`,
     ),
     check(
       'audit_log_actor_type',

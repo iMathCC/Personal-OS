@@ -152,7 +152,10 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 <h1 className="text-2xl font-semibold tracking-tight text-foreground">
                   Bem-vindo de volta
                 </h1>
-                <p className="mt-2 text-sm text-muted-foreground">Entre usando sua passkey.</p>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Entre usando sua passkey neste dispositivo ou, quando o navegador oferecer, em
+                  outro dispositivo/celular.
+                </p>
               </div>
               <Button type="submit" className="min-h-11 w-full" disabled={busy}>
                 {busy ? 'Aguarde…' : 'Entrar com passkey'}

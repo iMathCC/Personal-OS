@@ -2,6 +2,14 @@ import { forbidden } from '@personal-os/domain';
 import {
   loginOptionsRequestSchema,
   loginVerifyRequestSchema,
+  passkeyAddOptionsRequestSchema,
+  passkeyAddVerifyRequestSchema,
+  passkeyRenameRequestSchema,
+  reauthOptionsRequestSchema,
+  reauthVerifyRequestSchema,
+  recoveryRegenerateCancelRequestSchema,
+  recoveryRegenerateConfirmRequestSchema,
+  recoveryRegeneratePrepareRequestSchema,
   recoveryRegisterOptionsRequestSchema,
   recoveryRegisterVerifyRequestSchema,
   recoveryVerifyRequestSchema,
@@ -137,4 +145,68 @@ authRoutes.delete('/sessions/:id', authRequired, async (c) => {
   }
   await service(c).revokeSession(id);
   return jsonOk(c, { revoked: true });
+});
+
+authRoutes.post('/reauth/options', authRequired, async (c) => {
+  parseBody(c, reauthOptionsRequestSchema);
+  return jsonOk(c, await service(c).reauthOptions());
+});
+
+authRoutes.post('/reauth/verify', authRequired, async (c) => {
+  const input = parseBody(c, reauthVerifyRequestSchema);
+  return jsonOk(c, await service(c).reauthVerify(input));
+});
+
+authRoutes.get('/passkeys', authRequired, async (c) => {
+  const result = await service(c).listPasskeysForUser();
+  await service(c).touchSession();
+  return jsonOk(c, result);
+});
+
+authRoutes.post('/passkeys/add/options', authRequired, async (c) => {
+  parseBody(c, passkeyAddOptionsRequestSchema);
+  return jsonOk(c, await service(c).passkeyAddOptions());
+});
+
+authRoutes.post('/passkeys/add/verify', authRequired, async (c) => {
+  const input = parseBody(c, passkeyAddVerifyRequestSchema);
+  return jsonOk(c, await service(c).passkeyAddVerify(input), 201);
+});
+
+authRoutes.patch('/passkeys/:id', authRequired, async (c) => {
+  const id = c.req.param('id');
+  if (!/^[A-Za-z0-9_-]{8,256}$/.test(id)) {
+    throw forbidden('Identificador de passkey inválido.');
+  }
+  const input = parseBody(c, passkeyRenameRequestSchema);
+  await service(c).passkeyRename(id, input.name);
+  return jsonOk(c, { renamed: true });
+});
+
+authRoutes.delete('/passkeys/:id', authRequired, async (c) => {
+  const id = c.req.param('id');
+  if (!/^[A-Za-z0-9_-]{8,256}$/.test(id)) {
+    throw forbidden('Identificador de passkey inválido.');
+  }
+  await service(c).passkeyRemove(id);
+  return jsonOk(c, { removed: true });
+});
+
+authRoutes.get('/recovery/status', authRequired, async (c) => {
+  return jsonOk(c, await service(c).recoveryStatus());
+});
+
+authRoutes.post('/recovery/regenerate/prepare', authRequired, async (c) => {
+  parseBody(c, recoveryRegeneratePrepareRequestSchema);
+  return jsonOk(c, await service(c).recoveryRegeneratePrepare());
+});
+
+authRoutes.post('/recovery/regenerate/confirm', authRequired, async (c) => {
+  const input = parseBody(c, recoveryRegenerateConfirmRequestSchema);
+  return jsonOk(c, await service(c).recoveryRegenerateConfirm(input));
+});
+
+authRoutes.post('/recovery/regenerate/cancel', authRequired, async (c) => {
+  const input = parseBody(c, recoveryRegenerateCancelRequestSchema);
+  return jsonOk(c, await service(c).recoveryRegenerateCancel(input));
 });

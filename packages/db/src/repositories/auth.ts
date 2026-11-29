@@ -4,6 +4,7 @@ import {
   authChallenges,
   passkeys,
   rateLimits,
+  recoveryCodeRotations,
   recoveryCodes,
   recoveryTokens,
   sessions,
@@ -24,7 +25,7 @@ export interface UserRow {
 export interface ChallengeRow {
   id: string;
   type: 'registration' | 'authentication';
-  purpose: 'setup' | 'login' | 'recovery_register_passkey' | null;
+  purpose: 'setup' | 'login' | 'recovery_register_passkey' | 'passkey_add' | 'reauth' | null;
   challenge: string;
   userId: string | null;
   userHandle: string | null;
@@ -39,6 +40,7 @@ export interface PasskeyRow {
   counter: number;
   transportsJson: string | null;
   name: string;
+  createdAt: string;
   lastUsedAt: string | null;
 }
 
@@ -50,6 +52,7 @@ export interface SessionRow {
   lastSeenAt: string;
   expiresAt: string;
   revokedAt: string | null;
+  lastReauthenticatedAt: string | null;
 }
 
 export interface RecoveryCodeRow {
@@ -80,7 +83,12 @@ export interface AuditInput {
     | 'setup'
     | 'recovery'
     | 'passkey_add'
-    | 'session_revoke';
+    | 'passkey_rename'
+    | 'passkey_remove'
+    | 'session_revoke'
+    | 'recovery_regenerate_prepare'
+    | 'recovery_regenerate_confirm'
+    | 'recovery_regenerate_cancel';
   actorType: 'user' | 'system';
   actorId?: string | null;
   beforeJson?: string | null;
@@ -131,6 +139,7 @@ export function findPasskey(db: Database, id: string): Promise<PasskeyRow | unde
       counter: passkeys.counter,
       transportsJson: passkeys.transportsJson,
       name: passkeys.name,
+      createdAt: passkeys.createdAt,
       lastUsedAt: passkeys.lastUsedAt,
     })
     .from(passkeys)
@@ -148,6 +157,7 @@ export function listPasskeys(db: Database, userId: string): Promise<PasskeyRow[]
       counter: passkeys.counter,
       transportsJson: passkeys.transportsJson,
       name: passkeys.name,
+      createdAt: passkeys.createdAt,
       lastUsedAt: passkeys.lastUsedAt,
     })
     .from(passkeys)
@@ -167,6 +177,7 @@ export function findSessionByTokenHash(
       lastSeenAt: sessions.lastSeenAt,
       expiresAt: sessions.expiresAt,
       revokedAt: sessions.revokedAt,
+      lastReauthenticatedAt: sessions.lastReauthenticatedAt,
     })
     .from(sessions)
     .where(sql`${sessions.tokenHash} = ${tokenHash}`)
@@ -184,6 +195,7 @@ export function findSessionById(db: Database, id: string): Promise<SessionRow | 
       lastSeenAt: sessions.lastSeenAt,
       expiresAt: sessions.expiresAt,
       revokedAt: sessions.revokedAt,
+      lastReauthenticatedAt: sessions.lastReauthenticatedAt,
     })
     .from(sessions)
     .where(sql`${sessions.id} = ${id}`)
@@ -201,6 +213,7 @@ export function listActiveSessions(db: Database, userId: string): Promise<Sessio
       lastSeenAt: sessions.lastSeenAt,
       expiresAt: sessions.expiresAt,
       revokedAt: sessions.revokedAt,
+      lastReauthenticatedAt: sessions.lastReauthenticatedAt,
     })
     .from(sessions)
     .where(sql`${sessions.userId} = ${userId} AND ${sessions.revokedAt} IS NULL`);
@@ -306,7 +319,7 @@ export function auditStatement(input: AuditInput, conditional = false): SQL {
 export function insertChallengeStatement(input: {
   id: string;
   type: 'registration' | 'authentication';
-  purpose: 'setup' | 'login' | 'recovery_register_passkey';
+  purpose: 'setup' | 'login' | 'recovery_register_passkey' | 'passkey_add' | 'reauth';
   challenge: string;
   userId: string | null;
   userHandle: string | null;
@@ -352,12 +365,18 @@ export function insertSessionStatement(input: {
   createdAt: string;
   lastSeenAt: string;
   expiresAt: string;
+  lastReauthenticatedAt?: string | null;
   userAgentHash: string | null;
   ipHash: string | null;
 }): SQL {
   return sql`INSERT INTO sessions
-    (id, user_id, token_hash, created_at, last_seen_at, expires_at, user_agent_hash, ip_hash)
-    VALUES (${input.id}, ${input.userId}, ${input.tokenHash}, ${input.createdAt}, ${input.lastSeenAt}, ${input.expiresAt}, ${input.userAgentHash}, ${input.ipHash})`;
+    (id, user_id, token_hash, created_at, last_seen_at, expires_at, last_reauthenticated_at, user_agent_hash, ip_hash)
+    VALUES (${input.id}, ${input.userId}, ${input.tokenHash}, ${input.createdAt}, ${input.lastSeenAt}, ${input.expiresAt}, ${input.lastReauthenticatedAt ?? null}, ${input.userAgentHash}, ${input.ipHash})`;
+}
+
+export function markSessionReauthenticatedStatement(id: string, at: string): SQL {
+  return sql`UPDATE sessions SET last_reauthenticated_at = ${at}
+    WHERE id = ${id} AND revoked_at IS NULL`;
 }
 
 export function revokeSessionStatement(id: string, revokedAt: string): SQL {
@@ -425,6 +444,88 @@ export function completeUserSetupStatement(input: {
   return sql`UPDATE users SET display_name = ${input.displayName}, timezone = ${input.timezone},
     setup_completed_at = ${input.setupCompletedAt}, updated_at = ${input.setupCompletedAt}
     WHERE id = ${input.id} AND setup_completed_at IS NULL`;
+}
+
+export function renamePasskeyStatement(id: string, userId: string, name: string): SQL {
+  return sql`UPDATE passkeys SET name = ${name} WHERE id = ${id} AND user_id = ${userId}`;
+}
+
+export function deletePasskeyStatement(id: string, userId: string): SQL {
+  return sql`DELETE FROM passkeys WHERE id = ${id} AND user_id = ${userId}`;
+}
+
+export async function countUnusedRecoveryCodes(db: Database, userId: string): Promise<number> {
+  const rows = await db
+    .select({ id: recoveryCodes.id })
+    .from(recoveryCodes)
+    .where(sql`${recoveryCodes.userId} = ${userId} AND ${recoveryCodes.usedAt} IS NULL`);
+  return rows.length;
+}
+
+export interface RecoveryCodeRotationRow {
+  id: string;
+  userId: string;
+  hashesJson: string;
+  createdAt: string;
+  expiresAt: string;
+  confirmedAt: string | null;
+  cancelledAt: string | null;
+}
+
+export async function findPendingRecoveryCodeRotation(
+  db: Database,
+  userId: string,
+): Promise<RecoveryCodeRotationRow | undefined> {
+  const rows = await db
+    .select({
+      id: recoveryCodeRotations.id,
+      userId: recoveryCodeRotations.userId,
+      hashesJson: recoveryCodeRotations.hashesJson,
+      createdAt: recoveryCodeRotations.createdAt,
+      expiresAt: recoveryCodeRotations.expiresAt,
+      confirmedAt: recoveryCodeRotations.confirmedAt,
+      cancelledAt: recoveryCodeRotations.cancelledAt,
+    })
+    .from(recoveryCodeRotations)
+    .where(
+      sql`${recoveryCodeRotations.userId} = ${userId} AND ${recoveryCodeRotations.confirmedAt} IS NULL AND ${recoveryCodeRotations.cancelledAt} IS NULL`,
+    )
+    .limit(1);
+  return rows[0];
+}
+
+export function insertRecoveryCodeRotationStatement(input: {
+  id: string;
+  userId: string;
+  hashesJson: string;
+  createdAt: string;
+  expiresAt: string;
+}): SQL {
+  return sql`INSERT INTO recovery_code_rotations
+    (id, user_id, hashes_json, created_at, expires_at)
+    VALUES (${input.id}, ${input.userId}, ${input.hashesJson}, ${input.createdAt}, ${input.expiresAt})`;
+}
+
+export function confirmRecoveryCodeRotationStatement(
+  id: string,
+  userId: string,
+  confirmedAt: string,
+): SQL {
+  return sql`UPDATE recovery_code_rotations SET confirmed_at = ${confirmedAt}
+    WHERE id = ${id} AND user_id = ${userId} AND confirmed_at IS NULL AND cancelled_at IS NULL`;
+}
+
+export function cancelRecoveryCodeRotationStatement(
+  id: string,
+  userId: string,
+  cancelledAt: string,
+): SQL {
+  return sql`UPDATE recovery_code_rotations SET cancelled_at = ${cancelledAt}
+    WHERE id = ${id} AND user_id = ${userId} AND confirmed_at IS NULL AND cancelled_at IS NULL`;
+}
+
+export function deleteRecoveryCodesByUserStatement(userId: string): SQL {
+  return sql`DELETE FROM recovery_codes WHERE user_id = ${userId}`;
 }
 
 export interface RateLimitRow {

@@ -4,7 +4,13 @@ import { nullableTimestamp, timestamp } from './common';
 import { users } from './core';
 
 export const CHALLENGE_TYPES = ['registration', 'authentication'] as const;
-export const CHALLENGE_PURPOSES = ['setup', 'login', 'recovery_register_passkey'] as const;
+export const CHALLENGE_PURPOSES = [
+  'setup',
+  'login',
+  'recovery_register_passkey',
+  'passkey_add',
+  'reauth',
+] as const;
 export const RECOVERY_TOKEN_PURPOSE = 'recovery_register_passkey';
 
 export const passkeys = sqliteTable(
@@ -43,6 +49,7 @@ export const sessions = sqliteTable(
     lastSeenAt: timestamp('last_seen_at'),
     expiresAt: text('expires_at').notNull(),
     revokedAt: nullableTimestamp('revoked_at'),
+    lastReauthenticatedAt: nullableTimestamp('last_reauthenticated_at'),
     userAgentHash: text('user_agent_hash'),
     ipHash: text('ip_hash'),
   },
@@ -115,10 +122,37 @@ export const authChallenges = sqliteTable(
     check('auth_challenges_type', sql`${table.type} IN ('registration', 'authentication')`),
     check(
       'auth_challenges_purpose',
-      sql`${table.purpose} IS NULL OR ${table.purpose} IN ('setup', 'login', 'recovery_register_passkey')`,
+      sql`${table.purpose} IS NULL OR ${table.purpose} IN ('setup', 'login', 'recovery_register_passkey', 'passkey_add', 'reauth')`,
     ),
     check('auth_challenges_expiry_after_creation', sql`${table.expiresAt} > ${table.createdAt}`),
     index('idx_auth_challenges_expiry').on(table.expiresAt),
     index('idx_auth_challenges_user').on(table.userId),
+  ],
+);
+
+export const recoveryCodeRotations = sqliteTable(
+  'recovery_code_rotations',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    hashesJson: text('hashes_json').notNull(),
+    createdAt: timestamp('created_at'),
+    expiresAt: text('expires_at').notNull(),
+    confirmedAt: nullableTimestamp('confirmed_at'),
+    cancelledAt: nullableTimestamp('cancelled_at'),
+  },
+  (table) => [
+    check('recovery_code_rotations_hashes_json_valid', sql`json_valid(${table.hashesJson})`),
+    check(
+      'recovery_code_rotations_expiry_after_creation',
+      sql`${table.expiresAt} > ${table.createdAt}`,
+    ),
+    uniqueIndex('idx_recovery_code_rotations_pending_user')
+      .on(table.userId)
+      .where(sql`${table.confirmedAt} IS NULL AND ${table.cancelledAt} IS NULL`),
+    index('idx_recovery_code_rotations_user').on(table.userId),
+    index('idx_recovery_code_rotations_expiry').on(table.expiresAt),
   ],
 );

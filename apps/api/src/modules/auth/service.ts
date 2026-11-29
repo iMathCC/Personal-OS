@@ -1,12 +1,19 @@
 import {
+  assertRowChangedStatement,
   auditStatement,
   batchSql,
+  cancelRecoveryCodeRotationStatement,
+  confirmRecoveryCodeRotationStatement,
   consumeChallengeStatement,
   consumeRecoveryCodeStatement,
   consumeRecoveryTokenStatement,
   countPasskeys,
+  countUnusedRecoveryCodes,
+  deletePasskeyStatement,
+  deleteRecoveryCodesByUserStatement,
   findChallenge,
   findPasskey,
+  findPendingRecoveryCodeRotation,
   findRecoveryCode,
   findRecoveryToken,
   findSessionById,
@@ -14,14 +21,17 @@ import {
   guardStatement,
   insertChallengeStatement,
   insertPasskeyStatement,
+  insertRecoveryCodeRotationStatement,
   insertRecoveryCodeStatement,
   insertRecoveryTokenStatement,
   insertSessionStatement,
   insertUserStatement,
   listActiveSessions,
   listPasskeys,
+  markSessionReauthenticatedStatement,
   newId,
   refreshLastSeenStatement,
+  renamePasskeyStatement,
   revokeAllSessionsStatement,
   revokeSessionStatement,
   sessionLimitGuardStatement,
@@ -29,6 +39,7 @@ import {
   updatePasskeyCounterStatement,
   type Database,
   type SessionRow,
+  recoveryCodes,
 } from '@personal-os/db';
 import {
   assertChallengeUsable,
@@ -39,7 +50,9 @@ import {
   counterForVerification,
   counterFromAuthenticatorData,
   DomainError,
+  forbidden,
   formatRecoveryCode,
+  hasRecentAuth,
   isSessionActive,
   normalizeRecoveryCode,
   RECOVERY_CODE_BYTES,
@@ -64,7 +77,7 @@ import type {
   PublicKeyCredentialRequestOptionsJSON,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import type { SQL } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import type { Env } from '../../env';
 import {
   allowedOrigins,
@@ -79,6 +92,7 @@ import {
 
 const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 const RECOVERY_TOKEN_TTL_MS = 10 * 60 * 1000;
+const RECOVERY_ROTATION_TTL_MS = 10 * 60 * 1000;
 const GUARD_TTL_MS = 24 * 60 * 60 * 1000;
 const SUPPORTED_ALGORITHMS = [-7];
 
@@ -366,6 +380,7 @@ export class AuthService {
         createdAt: nowIso,
         lastSeenAt: nowIso,
         expiresAt: toIso(this.now + SESSION_ABSOLUTE_TTL_MS),
+        lastReauthenticatedAt: nowIso,
         userAgentHash: await hashWithSalt(this.ctx.userAgent, this.ctx.env.IP_HASH_SALT),
         ipHash: this.ctx.ipHash,
       }),
@@ -412,14 +427,8 @@ export class AuthService {
     challengeId: string;
     options: PublicKeyCredentialRequestOptionsJSON;
   }> {
-    const user = await findUser(this.db);
-    const passkeys = user == null ? [] : await listPasskeys(this.db, user.id);
     const options = await generateAuthenticationOptions({
       rpID: this.ctx.env.RP_ID,
-      allowCredentials: passkeys.map((passkey) => ({
-        id: passkey.id,
-        transports: passkey.transportsJson ? JSON.parse(passkey.transportsJson) : undefined,
-      })),
       userVerification: 'required',
     });
     const challengeId = newId();
@@ -429,8 +438,8 @@ export class AuthService {
         type: 'authentication',
         purpose: 'login',
         challenge: options.challenge,
-        userId: user?.id ?? null,
-        userHandle: user?.id ?? null,
+        userId: null,
+        userHandle: null,
         expiresAt: toIso(this.now + CHALLENGE_TTL_MS),
       }),
       this.audit({
@@ -438,7 +447,7 @@ export class AuthService {
         entityId: challengeId,
         action: 'create',
         actorType: 'system',
-        afterJson: JSON.stringify({ purpose: 'login' }),
+        afterJson: JSON.stringify({ purpose: 'login', discoverable: true }),
       }),
     ]);
     return { challengeId, options };
@@ -458,9 +467,13 @@ export class AuthService {
 
     const credentialId = input.credential.id;
     const stored = await findPasskey(this.db, credentialId);
-    if (stored === undefined || challenge!.userId === null || stored.userId !== challenge!.userId) {
+    if (stored === undefined) {
       throw unauthenticated('Credencial inválida.');
     }
+    if (challenge!.userId !== null && stored.userId !== challenge!.userId) {
+      throw unauthenticated('Credencial inválida.');
+    }
+    const user = await this.requireUser(stored.userId);
 
     const observedCounter =
       counterFromAuthenticatorData(
@@ -498,6 +511,7 @@ export class AuthService {
       lastSeenAt: nowIso,
       expiresAt: toIso(this.now + SESSION_ABSOLUTE_TTL_MS),
       revokedAt: null,
+      lastReauthenticatedAt: nowIso,
     };
 
     await atomicBatch(this.db, [
@@ -556,6 +570,7 @@ export class AuthService {
         createdAt: nowIso,
         lastSeenAt: nowIso,
         expiresAt: session.expiresAt,
+        lastReauthenticatedAt: nowIso,
         userAgentHash: await hashWithSalt(this.ctx.userAgent, this.ctx.env.IP_HASH_SALT),
         ipHash: this.ctx.ipHash,
       }),
@@ -569,7 +584,6 @@ export class AuthService {
       }),
     ]);
 
-    const user = await this.requireUser(stored.userId);
     return {
       user: userDto(user),
       session: sessionDto(session, this.ctx.userAgent),
@@ -857,6 +871,480 @@ export class AuthService {
       return;
     }
     await atomicBatch(this.db, [refreshLastSeenStatement(session.id, toIso(this.now))]);
+  }
+
+  private requireRecentAuth(session: SessionRow): void {
+    if (!hasRecentAuth(session.lastReauthenticatedAt, this.now)) {
+      throw forbidden('Reautenticação recente necessária.');
+    }
+  }
+
+  async reauthOptions(): Promise<{
+    challengeId: string;
+    options: PublicKeyCredentialRequestOptionsJSON;
+  }> {
+    const session = await this.requireActiveSession();
+    const passkeys = await listPasskeys(this.db, session.userId);
+    const options = await generateAuthenticationOptions({
+      rpID: this.ctx.env.RP_ID,
+      allowCredentials: passkeys.map((passkey) => ({
+        id: passkey.id,
+        transports: passkey.transportsJson ? JSON.parse(passkey.transportsJson) : undefined,
+      })),
+      userVerification: 'required',
+    });
+    const challengeId = newId();
+    await atomicBatch(this.db, [
+      insertChallengeStatement({
+        id: challengeId,
+        type: 'authentication',
+        purpose: 'reauth',
+        challenge: options.challenge,
+        userId: session.userId,
+        userHandle: session.userId,
+        expiresAt: toIso(this.now + CHALLENGE_TTL_MS),
+      }),
+      this.audit({
+        entityType: 'challenge',
+        entityId: challengeId,
+        action: 'create',
+        actorType: 'user',
+        actorId: session.userId,
+        afterJson: JSON.stringify({ purpose: 'reauth' }),
+      }),
+    ]);
+    return { challengeId, options };
+  }
+
+  async reauthVerify(input: {
+    challengeId: string;
+    credential: AuthenticationResponseJSON;
+  }): Promise<{ reauthenticatedAt: string }> {
+    const session = await this.requireActiveSession();
+    const challenge = await findChallenge(this.db, input.challengeId);
+    assertChallengeUsable(challenge ?? null, 'reauth', this.now);
+    if (challenge!.userId !== session.userId) {
+      throw unauthenticated('Desafio inválido.');
+    }
+    const stored = await findPasskey(this.db, input.credential.id);
+    if (stored === undefined || stored.userId !== session.userId) {
+      throw unauthenticated('Credencial inválida.');
+    }
+    const observedCounter =
+      counterFromAuthenticatorData(
+        fixedBytes(base64UrlToBytes(input.credential.response.authenticatorData)),
+      ) ?? 0;
+    const classification = classifyCounter(stored.counter, observedCounter);
+    const verification = await verifyWebAuthn(() =>
+      verifyAuthenticationResponse({
+        response: input.credential,
+        expectedChallenge: challenge!.challenge,
+        expectedOrigin: allowedOrigins(this.ctx.env),
+        expectedRPID: this.ctx.env.RP_ID,
+        requireUserVerification: true,
+        credential: {
+          id: stored.id,
+          publicKey: fixedBytes(base64UrlToBytes(stored.publicKey)),
+          counter: counterForVerification(stored.counter, observedCounter),
+        },
+      }),
+    );
+    if (!verification.verified) {
+      throw unauthenticated('Falha na verificação da passkey.');
+    }
+    const nowIso = toIso(this.now);
+    await atomicBatch(this.db, [
+      this.guard('challenge', challenge!.id),
+      consumeChallengeStatement(challenge!.id, nowIso),
+      this.audit(
+        {
+          entityType: 'challenge',
+          entityId: challenge!.id,
+          action: 'update',
+          actorType: 'user',
+          actorId: session.userId,
+          afterJson: JSON.stringify({ consumed: true, purpose: 'reauth' }),
+        },
+        true,
+      ),
+      updatePasskeyCounterStatement(
+        stored.id,
+        classification === 'advance' ? trustedCounter(stored.counter, observedCounter) : null,
+        nowIso,
+      ),
+      markSessionReauthenticatedStatement(session.id, nowIso),
+      this.audit({
+        entityType: 'session',
+        entityId: session.id,
+        action: 'update',
+        actorType: 'user',
+        actorId: session.userId,
+        afterJson: JSON.stringify({ kind: 'reauth', passkeyId: stored.id }),
+      }),
+    ]);
+    return { reauthenticatedAt: nowIso };
+  }
+
+  async listPasskeysForUser() {
+    const session = await this.requireActiveSession();
+    const passkeys = await listPasskeys(this.db, session.userId);
+    return passkeys.map((p) => ({
+      id: p.id,
+      name: p.name,
+      createdAt: p.createdAt,
+      lastUsedAt: p.lastUsedAt,
+      transports: p.transportsJson ? (JSON.parse(p.transportsJson) as string[]) : [],
+    }));
+  }
+
+  async passkeyAddOptions(): Promise<{
+    challengeId: string;
+    options: PublicKeyCredentialCreationOptionsJSON;
+  }> {
+    const session = await this.requireActiveSession();
+    this.requireRecentAuth(session);
+    const user = await this.requireUser(session.userId);
+    const passkeys = await listPasskeys(this.db, user.id);
+    const options = await generateRegistrationOptions({
+      rpName: this.ctx.env.RP_NAME,
+      rpID: this.ctx.env.RP_ID,
+      userName: user.id,
+      userDisplayName: user.displayName,
+      userID: fixedBytes(new TextEncoder().encode(user.id)),
+      attestationType: 'none',
+      supportedAlgorithmIDs: SUPPORTED_ALGORITHMS,
+      excludeCredentials: passkeys.map((passkey) => ({ id: passkey.id })),
+      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+    });
+    const challengeId = newId();
+    await atomicBatch(this.db, [
+      insertChallengeStatement({
+        id: challengeId,
+        type: 'registration',
+        purpose: 'passkey_add',
+        challenge: options.challenge,
+        userId: user.id,
+        userHandle: user.id,
+        expiresAt: toIso(this.now + CHALLENGE_TTL_MS),
+      }),
+      this.audit({
+        entityType: 'challenge',
+        entityId: challengeId,
+        action: 'create',
+        actorType: 'user',
+        actorId: user.id,
+        afterJson: JSON.stringify({ purpose: 'passkey_add' }),
+      }),
+    ]);
+    return { challengeId, options };
+  }
+
+  async passkeyAddVerify(input: {
+    challengeId: string;
+    credential: RegistrationResponseJSON;
+    passkeyName: string;
+  }): Promise<{
+    id: string;
+    name: string;
+    createdAt: string;
+    lastUsedAt: null;
+    transports: string[];
+  }> {
+    const session = await this.requireActiveSession();
+    this.requireRecentAuth(session);
+    const challenge = await findChallenge(this.db, input.challengeId);
+    assertChallengeUsable(challenge ?? null, 'passkey_add', this.now);
+    if (challenge!.userId !== session.userId) {
+      throw unauthenticated('Desafio inválido.');
+    }
+    const verified = await verifyWebAuthn(() =>
+      verifyRegistrationResponse({
+        response: input.credential,
+        expectedChallenge: challenge!.challenge,
+        expectedOrigin: allowedOrigins(this.ctx.env),
+        expectedRPID: this.ctx.env.RP_ID,
+        requireUserPresence: true,
+        requireUserVerification: true,
+        supportedAlgorithmIDs: SUPPORTED_ALGORITHMS,
+      }),
+    );
+    if (!verified.verified) {
+      throw unauthenticated('Falha na verificação da passkey.');
+    }
+    const nowIso = toIso(this.now);
+    const passkeyId = verified.registrationInfo.credential.id;
+    const transports = input.credential.response.transports ?? [];
+    await atomicBatch(this.db, [
+      this.guard('challenge', challenge!.id),
+      consumeChallengeStatement(challenge!.id, nowIso),
+      this.audit(
+        {
+          entityType: 'challenge',
+          entityId: challenge!.id,
+          action: 'update',
+          actorType: 'user',
+          actorId: session.userId,
+          afterJson: JSON.stringify({ consumed: true, purpose: 'passkey_add' }),
+        },
+        true,
+      ),
+      insertPasskeyStatement({
+        id: passkeyId,
+        userId: session.userId,
+        publicKey: bytesToBase64Url(verified.registrationInfo.credential.publicKey),
+        counter: verified.registrationInfo.credential.counter,
+        transportsJson: transports.length > 0 ? JSON.stringify(transports) : null,
+        name: input.passkeyName,
+        createdAt: nowIso,
+      }),
+      this.audit({
+        entityType: 'passkey',
+        entityId: passkeyId,
+        action: 'passkey_add',
+        actorType: 'user',
+        actorId: session.userId,
+        afterJson: JSON.stringify({ name: input.passkeyName }),
+      }),
+    ]);
+    return {
+      id: passkeyId,
+      name: input.passkeyName,
+      createdAt: nowIso,
+      lastUsedAt: null,
+      transports,
+    };
+  }
+
+  async passkeyRename(passkeyId: string, name: string): Promise<void> {
+    const session = await this.requireActiveSession();
+    this.requireRecentAuth(session);
+    const passkey = await findPasskey(this.db, passkeyId);
+    if (passkey === undefined || passkey.userId !== session.userId) {
+      throw new DomainError('NOT_FOUND', 'Passkey não encontrada.');
+    }
+    await atomicBatch(this.db, [
+      renamePasskeyStatement(passkeyId, session.userId, name),
+      this.audit({
+        entityType: 'passkey',
+        entityId: passkeyId,
+        action: 'passkey_rename',
+        actorType: 'user',
+        actorId: session.userId,
+        beforeJson: JSON.stringify({ name: passkey.name }),
+        afterJson: JSON.stringify({ name }),
+      }),
+    ]);
+  }
+
+  async passkeyRemove(passkeyId: string): Promise<void> {
+    const session = await this.requireActiveSession();
+    this.requireRecentAuth(session);
+    const passkey = await findPasskey(this.db, passkeyId);
+    if (passkey === undefined || passkey.userId !== session.userId) {
+      throw new DomainError('NOT_FOUND', 'Passkey não encontrada.');
+    }
+    const [passkeyCount, unusedCodes] = await Promise.all([
+      countPasskeys(this.db, session.userId),
+      countUnusedRecoveryCodes(this.db, session.userId),
+    ]);
+    if (passkeyCount <= 1 && unusedCodes <= 0) {
+      throw conflict(
+        'Não é possível remover a última passkey sem códigos de recuperação disponíveis.',
+      );
+    }
+    await atomicBatch(this.db, [
+      deletePasskeyStatement(passkeyId, session.userId),
+      this.audit({
+        entityType: 'passkey',
+        entityId: passkeyId,
+        action: 'passkey_remove',
+        actorType: 'user',
+        actorId: session.userId,
+        beforeJson: JSON.stringify({ name: passkey.name }),
+      }),
+    ]);
+  }
+
+  async recoveryStatus() {
+    const session = await this.requireActiveSession();
+    const pending = await findPendingRecoveryCodeRotation(this.db, session.userId);
+    const allRows = await this.db
+      .select({ id: recoveryCodes.id, usedAt: recoveryCodes.usedAt })
+      .from(recoveryCodes)
+      .where(sql`${recoveryCodes.userId} = ${session.userId}`);
+    const totalCodes = allRows.length;
+    const unusedCodes = allRows.filter((r) => r.usedAt === null).length;
+    const hasPending =
+      pending !== undefined &&
+      pending.confirmedAt === null &&
+      pending.cancelledAt === null &&
+      Date.parse(pending.expiresAt) > this.now;
+    return {
+      totalCodes,
+      unusedCodes,
+      usedCodes: totalCodes - unusedCodes,
+      hasPendingRotation: hasPending,
+      pendingRotationExpiresAt: hasPending ? pending.expiresAt : null,
+    };
+  }
+
+  async recoveryRegeneratePrepare(): Promise<{
+    rotationId: string;
+    expiresAt: string;
+    recoveryCodes: string[];
+  }> {
+    const session = await this.requireActiveSession();
+    this.requireRecentAuth(session);
+    const pending = await findPendingRecoveryCodeRotation(this.db, session.userId);
+    if (pending !== undefined && pending.confirmedAt === null && pending.cancelledAt === null) {
+      if (Date.parse(pending.expiresAt) > this.now) {
+        throw conflict('Já existe uma rotação de códigos de recuperação pendente.');
+      }
+      // Expirada: cancela para liberar o índice parcial único antes de criar nova rotação.
+      await atomicBatch(this.db, [
+        cancelRecoveryCodeRotationStatement(pending.id, session.userId, toIso(this.now)),
+        this.audit({
+          entityType: 'recovery_code_rotation',
+          entityId: pending.id,
+          action: 'recovery_regenerate_cancel',
+          actorType: 'system',
+          actorId: session.userId,
+          afterJson: JSON.stringify({ reason: 'expired_before_new_prepare' }),
+        }),
+      ]);
+    }
+    const nowIso = toIso(this.now);
+    const expiresAt = toIso(this.now + RECOVERY_ROTATION_TTL_MS);
+    const generated = await Promise.all(
+      Array.from({ length: 10 }, async () => {
+        const bytes = new Uint8Array(RECOVERY_CODE_BYTES);
+        crypto.getRandomValues(bytes);
+        const formatted = formatRecoveryCode(bytes);
+        return { plain: formatted, hash: await sha256Hex(formatted) };
+      }),
+    );
+    const rotationId = newId();
+    await atomicBatch(this.db, [
+      this.guard(`recovery-rotation:${session.userId}`, rotationId),
+      insertRecoveryCodeRotationStatement({
+        id: rotationId,
+        userId: session.userId,
+        hashesJson: JSON.stringify(generated.map((g) => g.hash)),
+        createdAt: nowIso,
+        expiresAt,
+      }),
+      this.audit({
+        entityType: 'user',
+        entityId: session.userId,
+        action: 'recovery_regenerate_prepare',
+        actorType: 'user',
+        actorId: session.userId,
+        afterJson: JSON.stringify({ rotationId, expiresAt }),
+      }),
+    ]);
+    return { rotationId, expiresAt, recoveryCodes: generated.map((g) => g.plain) };
+  }
+
+  async recoveryRegenerateConfirm(input: {
+    rotationId: string;
+    saved: boolean;
+  }): Promise<{ confirmed: boolean }> {
+    const session = await this.requireActiveSession();
+    this.requireRecentAuth(session);
+    if (input.saved !== true) {
+      throw new DomainError('VALIDATION_ERROR', 'Confirme que os códigos foram salvos.');
+    }
+    const pending = await findPendingRecoveryCodeRotation(this.db, session.userId);
+    if (pending === undefined || pending.id !== input.rotationId) {
+      throw conflict('Rotação de recuperação não encontrada ou inválida.');
+    }
+    if (
+      pending.confirmedAt !== null ||
+      pending.cancelledAt !== null ||
+      Date.parse(pending.expiresAt) <= this.now
+    ) {
+      throw conflict('Rotação de recuperação expirada ou já processada.');
+    }
+    let hashes: string[];
+    try {
+      hashes = JSON.parse(pending.hashesJson) as string[];
+    } catch {
+      throw conflict('Estado de rotação de recuperação inválido.');
+    }
+    const nowIso = toIso(this.now);
+    const statements: Statements = [
+      this.guard(`recovery-rotation-confirm:${pending.id}`, pending.id),
+      confirmRecoveryCodeRotationStatement(pending.id, session.userId, nowIso),
+      assertRowChangedStatement(),
+      this.audit(
+        {
+          entityType: 'recovery_code_rotation',
+          entityId: pending.id,
+          action: 'update',
+          actorType: 'user',
+          actorId: session.userId,
+          afterJson: JSON.stringify({ confirmed: true }),
+        },
+        true,
+      ),
+      deleteRecoveryCodesByUserStatement(session.userId),
+      ...hashes.map((hash) =>
+        insertRecoveryCodeStatement({
+          id: newId(),
+          userId: session.userId,
+          codeHash: hash,
+          createdAt: nowIso,
+        }),
+      ),
+      this.audit({
+        entityType: 'user',
+        entityId: session.userId,
+        action: 'recovery_regenerate_confirm',
+        actorType: 'user',
+        actorId: session.userId,
+        afterJson: JSON.stringify({ rotationId: pending.id, codeCount: hashes.length }),
+      }),
+    ];
+    await atomicBatch(this.db, statements);
+    return { confirmed: true };
+  }
+
+  async recoveryRegenerateCancel(input: { rotationId: string }): Promise<{ cancelled: boolean }> {
+    const session = await this.requireActiveSession();
+    this.requireRecentAuth(session);
+    const pending = await findPendingRecoveryCodeRotation(this.db, session.userId);
+    if (pending === undefined || pending.id !== input.rotationId) {
+      throw conflict('Rotação de recuperação não encontrada ou inválida.');
+    }
+    if (pending.confirmedAt !== null || pending.cancelledAt !== null) {
+      throw conflict('Rotação de recuperação já processada.');
+    }
+    const nowIso = toIso(this.now);
+    await atomicBatch(this.db, [
+      this.guard(`recovery-rotation-cancel:${pending.id}`, pending.id),
+      cancelRecoveryCodeRotationStatement(pending.id, session.userId, nowIso),
+      assertRowChangedStatement(),
+      this.audit(
+        {
+          entityType: 'recovery_code_rotation',
+          entityId: pending.id,
+          action: 'update',
+          actorType: 'user',
+          actorId: session.userId,
+          afterJson: JSON.stringify({ cancelled: true }),
+        },
+        true,
+      ),
+      this.audit({
+        entityType: 'user',
+        entityId: session.userId,
+        action: 'recovery_regenerate_cancel',
+        actorType: 'user',
+        actorId: session.userId,
+        afterJson: JSON.stringify({ rotationId: pending.id }),
+      }),
+    ]);
+    return { cancelled: true };
   }
 
   private async requireRecoveryToken(plain: string) {

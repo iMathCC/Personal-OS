@@ -13,6 +13,7 @@ import indexAlignmentMigration from '../../migrations/0010_index_alignment.sql?r
 import idempotencyGuardMigration from '../../migrations/0011_idempotency_no_replace.sql?raw';
 import adaptationMigration from '../../migrations/0012_chilly_praxagora.sql?raw';
 import observationsMigration from '../../migrations/0013_overrated_nebula.sql?raw';
+import d55AuthRecoveryMigration from '../../migrations/0014_black_thunderbolts.sql?raw';
 
 export type Binding = string | number | null | Uint8Array | ArrayBuffer;
 
@@ -75,6 +76,7 @@ const DROP_ORDER = [
   'idempotency_keys',
   'passkeys',
   'rate_limits',
+  'recovery_code_rotations',
   'recovery_codes',
   'recovery_tokens',
   'sessions',
@@ -302,9 +304,20 @@ export async function applyObservationsSchema(): Promise<void> {
   await applyObservationsMigration();
 }
 
-/** Schema completo até a entrega atual, incluindo observações pessoais. */
-export async function applyCurrentSchema(): Promise<void> {
+/** Apenas a migração 0014, para testes de upgrade a partir da migração 0013. */
+export async function applyD55AuthRecoveryMigration(): Promise<void> {
+  await applyMigration(d55AuthRecoveryMigration);
+}
+
+/** Schema completo incluindo recuperação resiliente de auth (D55.2 rebuild). */
+export async function applyD55AuthRecoverySchema(): Promise<void> {
   await applyObservationsSchema();
+  await applyD55AuthRecoveryMigration();
+}
+
+/** Schema completo até a entrega atual, incluindo recuperação resiliente de auth. */
+export async function applyCurrentSchema(): Promise<void> {
+  await applyD55AuthRecoverySchema();
 }
 
 export async function all<T>(sql: string, ...values: Binding[]): Promise<T[]> {
