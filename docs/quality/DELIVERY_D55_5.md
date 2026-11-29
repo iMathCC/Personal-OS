@@ -4,6 +4,7 @@
 - **Base:** `ef3e0d2706ff7f8cd787c5f4937469eb31b98e57` (`origin/main`, PR #4 mergeado)
 - **Branch:** `delivery/d55-5-physical-cross-device`
 - **Clone isolado:** `/tmp/opencode/d55-5-physical-cross-device`
+- **Commit de conteúdo:** `9e520e5a19e5e15d185e335ade64e8e0c2487c21`
 - **Status técnico:** preparação automatizada concluída e checkpoint publicável; **validação física PENDENTE**
 - **Status de produção:** **nenhuma operação de produção realizada**
 
