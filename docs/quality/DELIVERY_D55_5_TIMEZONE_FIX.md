@@ -74,3 +74,10 @@ Testes de regressão adicionados:
 5. Confirmar que a passkey cadastrada continua listada e que sessões ativas aparecem.
 6. Prosseguir com o roteiro cross-device D55.5 conforme `docs/quality/DELIVERY_D55_5.md`, sem reset de D1, sem alterar produção.
 7. Reportar resultado físico explícito (sucesso/falha/bloqueio) com evidências redigidas.
+
+## Checkpoint
+
+- **Branch**: `fix/d55-5-timezone-settings`
+- **Commit local**: `6d7c1dc1fae6e8e6964a8d5fc5a38020cd85667f`
+- **SHA remoto**: `6d7c1dc1fae6e8e6964a8d5fc5a38020cd85667f` (igual ao local)
+- **PR**: criar em https://github.com/iMathCC/Personal-OS/pull/new/fix/d55-5-timezone-settings (não aberto automaticamente: `gh` indisponível no ambiente; não fazer merge/deploy)
