@@ -4,6 +4,7 @@
 - **Base:** `ff1526a6f5bfbb7497a8ffafe092d0e20bf44511` (`origin/main`, PR #3 mergeado)
 - **Branch:** `delivery/d55-4-security-hardening`
 - **Clone isolado:** `/tmp/opencode/d55-4-security-hardening`
+- **Commit de conteúdo:** `6872708126ca87d76e46fcae8f0ce2fd1b0df0b2`
 - **Status:** validação local/isolada concluída; **sem deploy**; **sem migration remota**; **sem merge**
 
 ## 1. Objetivo e escopo
