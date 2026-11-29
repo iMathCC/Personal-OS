@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { app } from '../../src/app';
-import { applyFullSchema, resetDatabase, testDb } from '../db/helpers';
+import { applyCurrentSchema, resetDatabase, testDb } from '../db/helpers';
 import { VirtualAuthenticator } from '../spike/virtual-authenticator';
 import type {
   AuthenticationResponseJSON,
@@ -21,7 +21,7 @@ export function testEnv() {
 
 export async function resetAuthDatabase(): Promise<void> {
   await resetDatabase();
-  await applyFullSchema();
+  await applyCurrentSchema();
 }
 
 export interface Client {
@@ -259,4 +259,47 @@ export async function auditRows(): Promise<
       after_json: string | null;
     }>();
   return result.results;
+}
+
+export async function reauthWith(
+  client: Client,
+  authenticator: VirtualAuthenticator,
+): Promise<Response> {
+  const optionsResponse = await client.request('/auth/reauth/options', {
+    method: 'POST',
+    json: {},
+  });
+  if (!optionsResponse.ok) return optionsResponse;
+  const optionsBody = await bodyOf<{
+    data: { challengeId: string; options: PublicKeyCredentialRequestOptionsJSON };
+  }>(optionsResponse);
+  const credential: AuthenticationResponseJSON = await authenticator.createAuthenticationResponse(
+    optionsBody.data.options,
+  );
+  return client.request('/auth/reauth/verify', {
+    method: 'POST',
+    json: { challengeId: optionsBody.data.challengeId, credential },
+  });
+}
+
+export async function addPasskey(
+  client: Client,
+  authenticator: VirtualAuthenticator,
+  name = 'Passkey extra',
+): Promise<Response> {
+  const optionsResponse = await client.request('/auth/passkeys/add/options', {
+    method: 'POST',
+    json: {},
+  });
+  if (!optionsResponse.ok) return optionsResponse;
+  const optionsBody = await bodyOf<{
+    data: { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+  }>(optionsResponse);
+  const credential: RegistrationResponseJSON = await authenticator.createRegistrationResponse(
+    optionsBody.data.options,
+  );
+  return client.request('/auth/passkeys/add/verify', {
+    method: 'POST',
+    json: { challengeId: optionsBody.data.challengeId, credential, passkeyName: name },
+  });
 }

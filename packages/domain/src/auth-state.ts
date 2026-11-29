@@ -1,6 +1,7 @@
 import { unauthenticated, conflict } from './errors';
 
-export type AuthPurpose = 'setup' | 'login' | 'recovery_register_passkey';
+export type AuthPurpose =
+  'setup' | 'login' | 'recovery_register_passkey' | 'passkey_add' | 'reauth';
 
 export interface UserSetupState {
   setupCompletedAt: string | null;

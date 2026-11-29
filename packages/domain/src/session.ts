@@ -2,6 +2,7 @@ export const MAX_ACTIVE_SESSIONS = 10;
 export const SESSION_ABSOLUTE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 export const SESSION_INACTIVITY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const LAST_SEEN_REFRESH_MS = 60 * 60 * 1000;
+export const RECENT_AUTH_WINDOW_MS = 10 * 60 * 1000;
 export const SESSION_COOKIE_MAX_AGE_SECONDS = SESSION_ABSOLUTE_TTL_MS / 1000;
 
 export interface SessionPolicyRecord {
@@ -39,6 +40,12 @@ export function isSessionActive(session: SessionPolicyRecord, now: number): bool
 export function shouldRefreshLastSeen(session: SessionPolicyRecord, now: number): boolean {
   const lastSeenAt = parsed(session.lastSeenAt);
   return lastSeenAt !== null && now - lastSeenAt >= LAST_SEEN_REFRESH_MS;
+}
+
+export function hasRecentAuth(lastReauthenticatedAt: string | null, now: number): boolean {
+  if (lastReauthenticatedAt === null) return false;
+  const ts = parsed(lastReauthenticatedAt);
+  return ts !== null && now - ts < RECENT_AUTH_WINDOW_MS;
 }
 
 /**

@@ -65,6 +65,28 @@ export const loginVerifyRequestSchema = z
   })
   .strict();
 
+export const reauthOptionsRequestSchema = z.object({}).strict();
+export const reauthVerifyRequestSchema = z
+  .object({
+    challengeId: challengeIdSchema,
+    credential: authenticationCredentialSchema,
+  })
+  .strict();
+
+export const passkeyAddOptionsRequestSchema = z.object({}).strict();
+export const passkeyAddVerifyRequestSchema = z
+  .object({
+    challengeId: challengeIdSchema,
+    credential: registrationCredentialSchema,
+    passkeyName: z.string().min(1).max(60),
+  })
+  .strict();
+export const passkeyRenameRequestSchema = z
+  .object({
+    name: z.string().min(1).max(60),
+  })
+  .strict();
+
 export const recoveryVerifyRequestSchema = z
   .object({
     code: recoveryCodeSchema,
@@ -86,6 +108,19 @@ export const recoveryRegisterVerifyRequestSchema = z
   })
   .strict();
 
+export const recoveryRegeneratePrepareRequestSchema = z.object({}).strict();
+export const recoveryRegenerateConfirmRequestSchema = z
+  .object({
+    rotationId: z.string().min(1).max(128),
+    saved: z.literal(true),
+  })
+  .strict();
+export const recoveryRegenerateCancelRequestSchema = z
+  .object({
+    rotationId: z.string().min(1).max(128),
+  })
+  .strict();
+
 export const userDtoSchema = z.object({
   id: z.string(),
   displayName: z.string(),
@@ -102,6 +137,22 @@ export const sessionDtoSchema = z.object({
   expiresAt: z.string(),
   current: z.boolean(),
   userAgent: z.string(),
+});
+
+export const passkeyDtoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  createdAt: z.string(),
+  lastUsedAt: z.string().nullable(),
+  transports: z.array(z.string()),
+});
+
+export const recoveryStatusDtoSchema = z.object({
+  totalCodes: z.number().int().nonnegative(),
+  unusedCodes: z.number().int().nonnegative(),
+  usedCodes: z.number().int().nonnegative(),
+  hasPendingRotation: z.boolean(),
+  pendingRotationExpiresAt: z.string().nullable(),
 });
 
 export const responseMetaSchema = z.object({
@@ -154,6 +205,17 @@ export const meResponseSchema = successSchema(
 );
 
 export const sessionsResponseSchema = successSchema(z.array(sessionDtoSchema));
+export const passkeysResponseSchema = successSchema(z.array(passkeyDtoSchema));
+export const recoveryStatusResponseSchema = successSchema(recoveryStatusDtoSchema);
+export const recoveryRegeneratePrepareResponseSchema = successSchema(
+  z.object({
+    rotationId: z.string().min(1),
+    expiresAt: z.string(),
+    recoveryCodes: z.array(z.string()).length(10),
+  }),
+);
 
 export type UserDto = z.infer<typeof userDtoSchema>;
 export type SessionDto = z.infer<typeof sessionDtoSchema>;
+export type PasskeyDto = z.infer<typeof passkeyDtoSchema>;
+export type RecoveryStatusDto = z.infer<typeof recoveryStatusDtoSchema>;

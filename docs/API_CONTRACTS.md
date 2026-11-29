@@ -133,10 +133,21 @@ Fluxo com passkeys (WebAuthn). Desafios têm ≥ 16 bytes, TTL de 10 minutos e u
 | GET | `/auth/csrf` | não | Emite token CSRF anônimo (vinculado ao `pos_vid`) para o pré-login |
 | POST | `/auth/setup/options` | `X-Setup-Token` | Inicia bootstrap |
 | POST | `/auth/setup/verify` | `X-Setup-Token` | Cria conta, passkey, sessão e códigos |
-| POST | `/auth/login/options` | não | Inicia login |
+| POST | `/auth/login/options` | não | Inicia login discoverable (sem `allowCredentials`) |
 | POST | `/auth/login/verify` | não | Verifica passkey e cria sessão |
+| POST | `/auth/reauth/options` | sessão | Inicia reautenticação recente |
+| POST | `/auth/reauth/verify` | sessão | Verifica passkey e atualiza `lastReauthenticatedAt` |
 | POST | `/auth/logout` | sessão | Revoga a sessão atual |
 | POST | `/auth/logout-all` | sessão | Revoga todas as sessões |
+| GET | `/auth/passkeys` | sessão | Lista passkeys do usuário |
+| POST | `/auth/passkeys/add/options` | sessão + reauth recente | Inicia cadastro de nova passkey |
+| POST | `/auth/passkeys/add/verify` | sessão + reauth recente | Confirma cadastro de nova passkey |
+| PATCH | `/auth/passkeys/:id` | sessão + reauth recente | Renomeia passkey |
+| DELETE | `/auth/passkeys/:id` | sessão + reauth recente | Remove passkey (bloqueia última sem recovery disponível) |
+| GET | `/auth/recovery/status` | sessão | Estado de códigos e rotação pendente |
+| POST | `/auth/recovery/regenerate/prepare` | sessão + reauth recente | Gera novos códigos (rotação two-phase) |
+| POST | `/auth/recovery/regenerate/confirm` | sessão + reauth recente | Confirma rotação; invalida antigos |
+| POST | `/auth/recovery/regenerate/cancel` | sessão + reauth recente | Cancela rotação pendente |
 | POST | `/auth/recovery/verify` | não | Consome código e emite `recoveryToken` |
 | POST | `/auth/recovery/register/options` | `recoveryToken` | Inicia cadastro de nova passkey |
 | POST | `/auth/recovery/register/verify` | `recoveryToken` | Cadastra nova passkey e encerra recuperação |
@@ -170,17 +181,35 @@ Fluxo com passkeys (WebAuthn). Desafios têm ≥ 16 bytes, TTL de 10 minutos e u
 - Cria usuário, passkey, sessão e 10 códigos de recuperação de 128 bits (retornados **uma única vez**, armazenados só como SHA-256).
 - `201` + `Set-Cookie` de `__Host-pos_session` e `pos_csrf`.
 
-### 2.2 Login
+### 2.2 Login e reautenticação
 
-`POST /auth/login/options` com corpo `{}` → `{ challengeId, options }` com `allowCredentials` das passkeys cadastradas.
+`POST /auth/login/options` com corpo `{}` → `{ challengeId, options }` para login **discoverable** (sem `allowCredentials`; a passkey é resolvida pela credencial apresentada).
 
-`POST /auth/login/verify` com `{ challengeId, credential }` → valida assinatura, origem, RP ID, UP/UV e contador; cria sessão (`200` + cookies). Contadores igual ou regressivo são tratados como anomalia auditada, preservando o último valor confiável.
+`POST /auth/login/verify` com `{ challengeId, credential }` → valida assinatura, origem, RP ID, UP/UV e contador; cria sessão (`200` + cookies) e marca `lastReauthenticatedAt`. Contadores igual ou regressivo são tratados como anomalia auditada, preservando o último valor confiável.
+
+`POST /auth/reauth/options` (sessão) com corpo `{}` → `{ challengeId, options }` com `allowCredentials` restrito às passkeys do usuário autenticado.
+
+`POST /auth/reauth/verify` (sessão) com `{ challengeId, credential }` → valida WebAuthn (`up`/`uv` obrigatórios), atualiza `sessions.last_reauthenticated_at` e retorna `{ reauthenticatedAt }`. Janela de reautenticação recente: 10 minutos (`RECENT_AUTH_WINDOW_MS`).
 
 `POST /auth/logout` → revoga a sessão atual, `200 { loggedOut: true }` e apaga o cookie de sessão.
 
 `POST /auth/logout-all` → revoga todas as sessões, `200 { loggedOut: true }` e apaga o cookie de sessão.
 
-### 2.3 Recuperação
+### 2.3 Gestão de passkeys
+
+Todas as operações abaixo exigem sessão autenticada. Mutações sensíveis exigem reautenticação recente (janela de 10 minutos).
+
+`GET /auth/passkeys` → array de `{ id, name, createdAt, lastUsedAt, transports }`.
+
+`POST /auth/passkeys/add/options` (reauth recente) com corpo `{}` → `{ challengeId, options }` para cadastro de nova passkey.
+
+`POST /auth/passkeys/add/verify` (reauth recente) com `{ challengeId, credential, passkeyName }` → `201 { passkey }`.
+
+`PATCH /auth/passkeys/:id` (reauth recente) com `{ name }` → `{ renamed: true }`.
+
+`DELETE /auth/passkeys/:id` (reauth recente) → `{ removed: true }`. A remoção da última passkey é bloqueada com `409 CONFLICT` quando não houver códigos de recuperação disponíveis (`unusedCodes <= 0`).
+
+### 2.4 Recuperação e rotação de códigos
 
 `POST /auth/recovery/verify` com `{ code }`:
 
@@ -192,7 +221,22 @@ Fluxo com passkeys (WebAuthn). Desafios têm ≥ 16 bytes, TTL de 10 minutos e u
 - O token é de uso único, vinculado a `user_id` e `purpose`; o mesmo vale para o challenge.
 - Códigos restantes permanecem válidos; o usado é marcado.
 
-### 2.4 Sessão
+`GET /auth/recovery/status` (sessão) → `{ totalCodes, unusedCodes, usedCodes, hasPendingRotation, pendingRotationExpiresAt }`.
+
+#### Rotação two-phase (D55.2)
+
+A regeneração de códigos usa fluxo em duas fases para evitar lockout por perda de códigos entre geração e confirmação:
+
+1. `POST /auth/recovery/regenerate/prepare` (sessão + reauth recente), corpo `{}` → `{ rotationId, expiresAt, recoveryCodes }` (10 códigos, retornados uma única vez). Cria rotação pendente; apenas uma rotação pendente por usuário (índice parcial único). Rotação pendente expirada é cancelada automaticamente antes de novo prepare.
+2. O usuário salva os códigos fora do sistema.
+3. `POST /auth/recovery/regenerate/confirm` (sessão + reauth recente), corpo `{ rotationId, saved: true }` → `{ confirmed: true }`. Confirmação atômica (`db.batch()`): marca rotação confirmada, invalida códigos antigos e insere os novos hashes. `saved` deve ser literalmente `true`.
+4. `POST /auth/recovery/regenerate/cancel` (sessão + reauth recente), corpo `{ rotationId }` → `{ cancelled: true }`. Preserva códigos antigos.
+
+Códigos antigos permanecem válidos até confirmação bem-sucedida. Confirmação/cancelamento/replay após processamento ou expiração retornam `409 CONFLICT`. Operações exigem reautenticação recente.
+
+**Justificativa de escopo (D55.2 rebuild):** a rotação two-phase, historicamente associada ao D55.4, foi incorporada ao D55.2 reconstruído porque a regeneração simples de códigos em uma fase aumenta risco de lockout (usuário perde os novos códigos antes de persistir). O fluxo two-phase preserva os códigos antigos até confirmação explícita, mantendo atomicidade e auditabilidade.
+
+### 2.5 Sessão
 
 `GET /auth/me` → `{ user, counts: { passkeys, activeSessions } }`.
 
@@ -200,15 +244,16 @@ Fluxo com passkeys (WebAuthn). Desafios têm ≥ 16 bytes, TTL de 10 minutos e u
 
 `DELETE /auth/sessions/:id` → `200 { revoked: true }`.
 
-### 2.5 Rotação, expiração e limites
+### 2.6 Rotação, expiração e limites
 
 - Token de sessão: 32 bytes aleatórios; armazenado apenas como SHA-256.
 - Expiração absoluta: 90 dias. Inatividade: 30 dias. Máximo de 10 sessões ativas; excedente revogado por LRU no mesmo batch.
 - `last_seen_at` atualizado no máximo 1×/hora para reduzir escritas.
+- Reautenticação recente (`last_reauthenticated_at`) expira em 10 minutos e é exigida para mutações sensíveis de passkey/recovery.
 - Sessão validada no D1 em toda requisição protegida; logout/recuperação revogam imediatamente.
-- Códigos de recuperação: 128 bits, hash SHA-256, uso único.
+- Códigos de recuperação: 128 bits, hash SHA-256, uso único. Rotação é two-phase com confirmação explícita.
 
-### 2.6 Rate limits de auth
+### 2.7 Rate limits de auth
 
 | Operação | Limite | Janela |
 | --- | --- | --- |
@@ -220,7 +265,7 @@ Fluxo com passkeys (WebAuthn). Desafios têm ≥ 16 bytes, TTL de 10 minutos e u
 | Leituras autenticadas | 600 req | 1 min por usuário |
 | Escritas autenticadas | 300 req | 1 min por usuário |
 
-Excedeu → `429 RATE_LIMITED` com `Retry-After`. IP/UA são armazenados como hash com salt; `pos_vid` complementa o subject do CSRF no pré-login.
+Excedeu → `429 RATE_LIMITED` com `Retry-After`. IP/UA são armazenados como hash com salt; `pos_vid` complementa o subject do CSRF no pré-login. Reauth/passkey/recovery rotation usam limites autenticados genéricos; avaliar limites específicos se abuso for observado.
 
 ---
 
