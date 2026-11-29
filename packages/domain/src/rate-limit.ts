@@ -4,6 +4,12 @@ export type RateLimitOperation =
   | 'setup'
   | 'recoveryVerify'
   | 'recoveryRegister'
+  | 'reauthOptions'
+  | 'reauthVerify'
+  | 'passkeyAdd'
+  | 'passkeyManage'
+  | 'recoveryRegenerate'
+  | 'sessionManage'
   | 'authenticatedRead'
   | 'authenticatedWrite';
 
@@ -30,6 +36,28 @@ export const RATE_LIMIT_RULES: Record<RateLimitOperation, RateLimitRule> = {
   setup: { windowMs: FIFTEEN_MINUTES, limit: 10, failureLimit: 5, prefix: 'setup' },
   recoveryVerify: { windowMs: FIVE_MINUTES, limit: 5, prefix: 'recovery:verify' },
   recoveryRegister: { windowMs: FIVE_MINUTES, limit: 10, prefix: 'recovery:register' },
+  // D55.4: limites específicos para endpoints sensíveis autenticados.
+  reauthOptions: { windowMs: FIFTEEN_MINUTES, limit: 20, prefix: 'reauth:options' },
+  reauthVerify: {
+    windowMs: FIFTEEN_MINUTES,
+    limit: 10,
+    failureLimit: 5,
+    prefix: 'reauth:verify',
+  },
+  passkeyAdd: {
+    windowMs: FIFTEEN_MINUTES,
+    limit: 10,
+    failureLimit: 5,
+    prefix: 'passkey:add',
+  },
+  passkeyManage: { windowMs: FIFTEEN_MINUTES, limit: 20, prefix: 'passkey:manage' },
+  recoveryRegenerate: {
+    windowMs: FIFTEEN_MINUTES,
+    limit: 5,
+    failureLimit: 3,
+    prefix: 'recovery:regenerate',
+  },
+  sessionManage: { windowMs: FIFTEEN_MINUTES, limit: 20, prefix: 'session:manage' },
   authenticatedRead: { windowMs: ONE_MINUTE, limit: 600, prefix: 'auth:read' },
   authenticatedWrite: { windowMs: ONE_MINUTE, limit: 300, prefix: 'auth:write' },
 };

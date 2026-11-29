@@ -44,7 +44,7 @@ function isRegisteredApiPath(path: string): boolean {
 }
 
 /** Rotas com limites próprios já cobertas pelo middleware central. */
-function authPlan(path: string): MiddlewarePlan | null {
+function authPlan(path: string, method: string): MiddlewarePlan | null {
   if (path.startsWith('/api/v1/auth/setup/')) return { operation: 'setup', scope: 'ip' };
   if (path === '/api/v1/auth/login/options') return { operation: 'loginOptions', scope: 'ip' };
   if (path === '/api/v1/auth/login/verify') return { operation: 'loginVerify', scope: 'ip' };
@@ -53,6 +53,29 @@ function authPlan(path: string): MiddlewarePlan | null {
   }
   if (path.startsWith('/api/v1/auth/recovery/register/')) {
     return { operation: 'recoveryRegister', scope: 'ip' };
+  }
+  // D55.4: endpoints sensíveis autenticados com limites específicos.
+  if (path === '/api/v1/auth/reauth/options') return { operation: 'reauthOptions', scope: 'user' };
+  if (path === '/api/v1/auth/reauth/verify') return { operation: 'reauthVerify', scope: 'user' };
+  if (path === '/api/v1/auth/passkeys/add/options' || path === '/api/v1/auth/passkeys/add/verify') {
+    return { operation: 'passkeyAdd', scope: 'user' };
+  }
+  if (path.startsWith('/api/v1/auth/recovery/regenerate/')) {
+    return { operation: 'recoveryRegenerate', scope: 'user' };
+  }
+  if (
+    path.startsWith('/api/v1/auth/passkeys/') &&
+    path !== '/api/v1/auth/passkeys/add/options' &&
+    path !== '/api/v1/auth/passkeys/add/verify' &&
+    (method === 'PATCH' || method === 'DELETE')
+  ) {
+    return { operation: 'passkeyManage', scope: 'user' };
+  }
+  if (
+    path === '/api/v1/auth/logout-all' ||
+    (path.startsWith('/api/v1/auth/sessions/') && method === 'DELETE')
+  ) {
+    return { operation: 'sessionManage', scope: 'user' };
   }
   return null;
 }
@@ -82,7 +105,7 @@ export function rateLimitForRequest() {
     }
 
     const plan =
-      authPlan(path) ??
+      authPlan(path, c.req.method) ??
       ({
         operation:
           c.req.method === 'GET' || c.req.method === 'HEAD' || c.req.method === 'OPTIONS'
