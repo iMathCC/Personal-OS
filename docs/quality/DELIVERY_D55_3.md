@@ -4,6 +4,7 @@
 - **Base:** `cb3ee971e6032d1912ae99b7bc7e1e2140a4c816` (`origin/main`, PR #2 mergeado)
 - **Branch:** `delivery/d55-3-e2e-migration-auth`
 - **Clone isolado:** `/tmp/opencode/d55-3-e2e-migration-auth`
+- **Commit de conteúdo:** `9b5dca75397c93a3b17d13e82d2d099c47f55172`
 - **Status:** validação local/isolada concluída; **sem deploy**; **sem migration remota**; **sem merge**
 
 ## 1. Objetivo e escopo
