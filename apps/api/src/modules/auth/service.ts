@@ -37,12 +37,14 @@ import {
   sessionLimitGuardStatement,
   sessionLimitSentinelStatement,
   updatePasskeyCounterStatement,
+  updateUserTimezoneStatement,
   type Database,
   type SessionRow,
   recoveryCodes,
 } from '@personal-os/db';
 import {
   assertChallengeUsable,
+  assertIanaTimezone,
   assertRecoveryTokenUsable,
   assertSetupAvailable,
   classifyCounter,
@@ -318,6 +320,7 @@ export class AuthService {
 
     const nowIso = toIso(this.now);
     const userId = challenge!.userHandle;
+    const timezone = assertIanaTimezone(input.timezone);
     // O credential ID do WebAuthn é a chave natural da passkey: o login o
     // recebe do autenticador e precisa encontrá-la sem consulta adicional.
     const passkeyId = verified.registrationInfo.credential.id;
@@ -350,7 +353,7 @@ export class AuthService {
       insertUserStatement({
         id: userId,
         displayName: input.displayName,
-        timezone: input.timezone,
+        timezone,
         setupCompletedAt: nowIso,
       }),
       sessionLimitSentinelStatement(userId, toIso(this.now + GUARD_TTL_MS)),
@@ -833,6 +836,26 @@ export class AuthService {
         activeSessions: sessions.filter((item) => isSessionActive(item, this.now)).length,
       },
     };
+  }
+
+  async updateProfile(input: { timezone: string }): Promise<{ user: ReturnType<typeof userDto> }> {
+    const session = await this.requireActiveSession();
+    const user = await this.requireUser(session.userId);
+    const timezone = assertIanaTimezone(input.timezone);
+    const nowIso = toIso(this.now);
+    await atomicBatch(this.db, [
+      updateUserTimezoneStatement(session.userId, timezone, nowIso),
+      this.audit({
+        entityType: 'user',
+        entityId: session.userId,
+        action: 'update',
+        actorType: 'user',
+        actorId: session.userId,
+        beforeJson: JSON.stringify({ timezone: user.timezone }),
+        afterJson: JSON.stringify({ timezone }),
+      }),
+    ]);
+    return { user: userDto({ ...user, timezone }) };
   }
 
   async sessions(): Promise<SessionSnapshot[]> {

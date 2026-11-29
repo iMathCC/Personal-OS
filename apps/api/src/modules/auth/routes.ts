@@ -5,6 +5,7 @@ import {
   passkeyAddOptionsRequestSchema,
   passkeyAddVerifyRequestSchema,
   passkeyRenameRequestSchema,
+  profileUpdateRequestSchema,
   reauthOptionsRequestSchema,
   reauthVerifyRequestSchema,
   recoveryRegenerateCancelRequestSchema,
@@ -128,6 +129,13 @@ authRoutes.post('/recovery/register/verify', async (c) => {
 
 authRoutes.get('/me', authRequired, async (c) => {
   const result = await service(c).me();
+  await service(c).touchSession();
+  return jsonOk(c, result);
+});
+
+authRoutes.patch('/profile', authRequired, async (c) => {
+  const input = parseBody(c, profileUpdateRequestSchema);
+  const result = await service(c).updateProfile(input);
   await service(c).touchSession();
   return jsonOk(c, result);
 });

@@ -10,6 +10,7 @@ import type {
   ProjectSummaryDto,
   TaskDto,
 } from '@personal-os/shared';
+import { isValidIanaTimezone } from '@personal-os/shared';
 import type { AccountSummary } from '@/features/auth/use-session';
 import { EmptyState, ErrorPanel, LoadingPanel } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -80,10 +81,11 @@ function statusLabel(status: string): string {
 function fmtDateTime(value: string, timezone: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
+  const zone = isValidIanaTimezone(timezone) ? timezone : 'UTC';
   return new Intl.DateTimeFormat('pt-BR', {
     dateStyle: 'short',
     timeStyle: 'short',
-    timeZone: timezone,
+    timeZone: zone,
   }).format(date);
 }
 
@@ -216,8 +218,9 @@ export function ObservationsPage({ account }: { account: AccountSummary }) {
     // Build a date in the user's timezone by using Intl parts round-trip via local offset guess.
     // Simpler: construct UTC from local parts and adjust by getting timezone offset at that instant.
     const guess = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1, hh ?? 0, mm ?? 0, 0));
+    const zone = isValidIanaTimezone(account.user.timezone) ? account.user.timezone : 'UTC';
     const fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone: account.user.timezone,
+      timeZone: zone,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',

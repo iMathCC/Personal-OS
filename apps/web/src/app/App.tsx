@@ -60,7 +60,11 @@ export function App() {
   return (
     <BrowserRouter>
       <AppShell user={account.user} onSignOut={() => session.signOut(false)}>
-        <AppRoutes account={account} onSignOut={session.signOut} />
+        <AppRoutes
+          account={account}
+          onSignOut={session.signOut}
+          onAccountRefresh={() => void session.refresh()}
+        />
       </AppShell>
     </BrowserRouter>
   );

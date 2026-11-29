@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ianaTimezoneSchema } from './timezone';
 
 const base64Url = z.string().regex(/^[A-Za-z0-9_-]+$/, 'Base64url inválido.');
 
@@ -118,6 +119,12 @@ export const recoveryRegenerateConfirmRequestSchema = z
 export const recoveryRegenerateCancelRequestSchema = z
   .object({
     rotationId: z.string().min(1).max(128),
+  })
+  .strict();
+
+export const profileUpdateRequestSchema = z
+  .object({
+    timezone: ianaTimezoneSchema,
   })
   .strict();
 

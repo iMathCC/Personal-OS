@@ -410,6 +410,8 @@ export const authApi = {
 
   me: () =>
     read<{ user: UserDto; counts: { passkeys: number; activeSessions: number } }>('/auth/me'),
+  updateProfile: (input: { timezone: string }) =>
+    mutate<{ user: UserDto }>('/auth/profile', input, {}, 'PATCH'),
   sessions: () => read<SessionDto[]>('/auth/sessions'),
   logout: () => mutate<{ loggedOut: boolean }>('/auth/logout', {}),
   logoutAll: () => mutate<{ loggedOut: boolean }>('/auth/logout-all', {}),
