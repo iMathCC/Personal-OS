@@ -1,6 +1,6 @@
 import seedSql from '../../../../packages/db/src/seed.sql?raw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { all, applyCoreSchema, executeSql, resetDatabase, run } from '../db/helpers';
+import { all, applyCurrentSchema, executeSql, resetDatabase, run } from '../db/helpers';
 import { bodyOf, newClient, performSetup, type Client } from '../auth/helpers';
 
 const STARTED_AT = '2026-11-21T02:30:00.000Z';
@@ -48,7 +48,7 @@ describe('vertical slice de estudos', () => {
 
   beforeEach(async () => {
     await resetDatabase();
-    await applyCoreSchema();
+    await applyCurrentSchema();
     await executeSql(seedSql);
     const setup = await performSetup();
     client = setup.client;

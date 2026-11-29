@@ -3,7 +3,7 @@ import seedSql from '../../../../packages/db/src/seed.sql?raw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../src/app';
 import { ORIGIN, performSetup, type Client } from '../auth/helpers';
-import { applyPlanningSchema, executeSql, resetDatabase, testDb } from './helpers';
+import { applyCurrentSchema, executeSql, resetDatabase, testDb } from './helpers';
 
 interface Counter {
   prepares: number;
@@ -75,7 +75,7 @@ describe('orçamento de consultas D1', () => {
 
   beforeEach(async () => {
     await resetDatabase();
-    await applyPlanningSchema();
+    await applyCurrentSchema();
     await executeSql(seedSql);
     client = (await performSetup()).client;
   });

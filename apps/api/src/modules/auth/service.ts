@@ -1225,7 +1225,6 @@ export class AuthService {
     );
     const rotationId = newId();
     await atomicBatch(this.db, [
-      this.guard(`recovery-rotation:${session.userId}`, rotationId),
       insertRecoveryCodeRotationStatement({
         id: rotationId,
         userId: session.userId,

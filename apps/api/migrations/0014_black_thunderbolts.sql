@@ -62,4 +62,20 @@ ALTER TABLE `__new_audit_log` RENAME TO `audit_log`;--> statement-breakpoint
 CREATE INDEX `idx_audit_entity` ON `audit_log` (`entity_type`,`entity_id`,`created_at`);--> statement-breakpoint
 CREATE INDEX `idx_audit_created` ON `audit_log` (`created_at`);--> statement-breakpoint
 CREATE INDEX `idx_audit_request_entity` ON `audit_log` (`request_id`,`entity_type`,`entity_id`,`action`);--> statement-breakpoint
+CREATE TRIGGER `audit_log_no_update`
+BEFORE UPDATE ON `audit_log`
+BEGIN
+  SELECT RAISE(ABORT, 'audit_log is append-only');
+END;--> statement-breakpoint
+CREATE TRIGGER `audit_log_no_delete`
+BEFORE DELETE ON `audit_log`
+BEGIN
+  SELECT RAISE(ABORT, 'audit_log is append-only');
+END;--> statement-breakpoint
+CREATE TRIGGER `audit_log_no_replace`
+BEFORE INSERT ON `audit_log`
+WHEN EXISTS (SELECT 1 FROM `audit_log` WHERE `id` = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'audit_log is append-only');
+END;--> statement-breakpoint
 ALTER TABLE `sessions` ADD `last_reauthenticated_at` text;

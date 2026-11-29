@@ -1,12 +1,12 @@
 import { claimRateLimitSlot, createDb } from '@personal-os/db';
 import { RATE_LIMIT_RULES, windowStartFor } from '@personal-os/domain';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { all, applyObservationsSchema, executeSql, resetDatabase } from '../db/helpers';
+import { all, applyCurrentSchema, executeSql, resetDatabase } from '../db/helpers';
 import { newClient, performSetup, testDb } from './helpers';
 
 beforeEach(async () => {
   await resetDatabase();
-  await applyObservationsSchema();
+  await applyCurrentSchema();
 });
 
 describe('rate limit central', () => {

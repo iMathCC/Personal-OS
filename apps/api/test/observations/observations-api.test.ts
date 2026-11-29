@@ -1,6 +1,6 @@
 import seedSql from '../../../../packages/db/src/seed.sql?raw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { applyObservationsSchema, executeSql, resetDatabase } from '../db/helpers';
+import { applyCurrentSchema, executeSql, resetDatabase } from '../db/helpers';
 import { bodyOf, performSetup, type Client } from '../auth/helpers';
 
 interface Envelope<T> {
@@ -48,7 +48,7 @@ describe('Observações pessoais (D37)', () => {
 
   beforeEach(async () => {
     await resetDatabase();
-    await applyObservationsSchema();
+    await applyCurrentSchema();
     await executeSql(seedSql);
     client = (await performSetup()).client;
   });
