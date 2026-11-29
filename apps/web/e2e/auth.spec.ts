@@ -139,9 +139,11 @@ test.describe('autenticação real com passkey', () => {
     await expect(
       page.getByRole('main').getByRole('heading', { name: 'Configurações' }),
     ).toBeVisible();
-    await expect(page.locator('dd').nth(5)).toHaveText('1');
+    await expect(
+      page.locator('dt:text-is("Sessões ativas")').locator('xpath=following-sibling::dd[1]'),
+    ).toHaveText('1');
 
-    await page.getByRole('button', { name: 'Encerrar esta sessão' }).click();
+    await page.getByRole('button', { name: 'Sair desta sessão' }).click();
     await expect(page.getByRole('heading', { name: 'Bem-vindo de volta' })).toBeVisible();
     expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
     expect(await page.evaluate(() => Object.keys(sessionStorage))).toEqual([]);
@@ -152,7 +154,7 @@ test.describe('autenticação real com passkey', () => {
     await expect(page.getByRole('button', { name: 'Encerrar sessão' })).toBeVisible();
 
     await nav.getByRole('link', { name: 'Configurações', exact: true }).click();
-    await page.getByRole('button', { name: 'Encerrar todas' }).click();
+    await page.getByRole('button', { name: 'Sair de todas' }).click();
     await expect(page.getByRole('heading', { name: 'Bem-vindo de volta' })).toBeVisible();
 
     // Sessão ausente (cookies removidos): a aplicação volta ao fluxo de login.
@@ -173,6 +175,8 @@ test.describe('autenticação real com passkey', () => {
     await page.getByRole('button', { name: 'Entrar com passkey' }).click();
     await expect(page.getByRole('button', { name: 'Encerrar sessão' })).toBeVisible();
     await nav.getByRole('link', { name: 'Configurações', exact: true }).click();
-    await expect(page.locator('dd').nth(5)).toHaveText('2');
+    await expect(
+      page.locator('dt:text-is("Passkeys")').locator('xpath=following-sibling::dd[1]'),
+    ).toHaveText('2');
   });
 });
