@@ -47,8 +47,9 @@ describe('rate limit central', () => {
       (await setup.client.request('/auth/logout-all', { method: 'POST', json: {} })).status,
     ).toBe(200);
 
+    // D55.4: logout-all tem limite específico de gerenciamento de sessão.
     const writes = await all<{ key: string; count: number }>(
-      "SELECT key, count FROM rate_limits WHERE key LIKE 'auth:write:%'",
+      "SELECT key, count FROM rate_limits WHERE key LIKE 'session:manage:%'",
     );
     expect(writes).toHaveLength(1);
     expect(writes[0]?.key).toContain(setup.userId);
@@ -143,5 +144,41 @@ describe('rate limit central', () => {
     const readRes = await setup.client.request('/adaptation/decisions');
     expect(readRes.status).toBe(429);
     expect(readRes.headers.get('Retry-After')).toBeTruthy();
+  });
+
+  it('D55.4: aplica limites específicos em endpoints sensíveis de auth', async () => {
+    const setup = await performSetup();
+    const now = Date.now();
+
+    async function saturate(op: keyof typeof RATE_LIMIT_RULES, keyPrefix: string) {
+      const rule = RATE_LIMIT_RULES[op];
+      const ws = windowStartFor(now, rule.windowMs);
+      await executeSql(
+        `INSERT OR REPLACE INTO rate_limits (key, window_start, count, expires_at)
+         VALUES ('${keyPrefix}:${setup.userId}', '${new Date(ws).toISOString()}', ${rule.limit}, '${new Date(ws + rule.windowMs).toISOString()}')`,
+      );
+    }
+
+    await saturate('reauthVerify', 'reauth:verify');
+    const reauth = await setup.client.request('/auth/reauth/verify', {
+      method: 'POST',
+      json: { challengeId: '00000000-0000-0000-0000-000000000000', credential: {} },
+    });
+    expect(reauth.status).toBe(429);
+    expect(reauth.headers.get('Retry-After')).toBeTruthy();
+
+    await saturate('passkeyAdd', 'passkey:add');
+    const add = await setup.client.request('/auth/passkeys/add/options', {
+      method: 'POST',
+      json: {},
+    });
+    expect(add.status).toBe(429);
+
+    await saturate('recoveryRegenerate', 'recovery:regenerate');
+    const regen = await setup.client.request('/auth/recovery/regenerate/prepare', {
+      method: 'POST',
+      json: {},
+    });
+    expect(regen.status).toBe(429);
   });
 });
