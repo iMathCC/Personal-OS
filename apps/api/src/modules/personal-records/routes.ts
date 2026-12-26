@@ -46,6 +46,14 @@ function mutating(c: AppContext): MutatingRequest {
   };
 }
 
+function ifMatchVersion(c: AppContext): number | undefined {
+  const raw = c.req.header('If-Match');
+  if (raw === undefined) return undefined;
+  const match = /^(?:W\/)?"?(\d+)"?$/.exec(raw.trim());
+  if (match === null) throw validationError('If-Match inválido.');
+  return Number(match[1]);
+}
+
 function idempotentResponse(c: AppContext, result: IdempotentResult): Response {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=UTF-8',
@@ -76,11 +84,14 @@ personalRecordRoutes.put('/:kind/:key', async (c) => {
   const input = parseBody(c, savePersonalRecordRequestSchema);
   return idempotentResponse(
     c,
-    await savePersonalRecord(context(c), mutating(c), kind, key, input.data),
+    await savePersonalRecord(context(c), mutating(c), kind, key, input.data, ifMatchVersion(c)),
   );
 });
 
 personalRecordRoutes.delete('/:kind/:key', async (c) => {
   const { kind, key } = params(c);
-  return idempotentResponse(c, await archivePersonalRecord(context(c), mutating(c), kind, key));
+  return idempotentResponse(
+    c,
+    await archivePersonalRecord(context(c), mutating(c), kind, key, ifMatchVersion(c)),
+  );
 });
