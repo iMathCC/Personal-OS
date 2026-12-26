@@ -19,16 +19,6 @@ interface Cycle {
   status: string;
 }
 
-/*
- * BUG 3 (só registrado: depende de concorrência e não é fixado por teste).
- * Os UPDATEs de updateStrategicArea, updateStrategicGoal, updateCycle,
- * transitionCycle e updateReview filtram por versão, mas ninguém confere se
- * alguma linha mudou. Quem perde a corrida pode receber 200 e gerar auditoria
- * sem ter alterado o registro. Em updateCycle é pior: com `goalIds`, o DELETE e
- * os INSERTs de planning_cycle_objectives rodam mesmo quando o UPDATE não altera
- * nenhuma linha, e as metas gravadas por quem venceu são substituídas.
- * `assertChangedAt`, em operations/idempotency.ts, já existe para esse guard.
- */
 describe('caracterização de Planning: ciclos', () => {
   let client: Client;
   let userId: string;

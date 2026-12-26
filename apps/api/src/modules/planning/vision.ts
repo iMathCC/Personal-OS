@@ -208,7 +208,7 @@ export async function updateVision(
           (id, version, statement, horizon_years, principles_json, outcomes_json, status, change_note, source_id, version_row, created_operation_id, created_at, updated_at)
           VALUES (${nextId}, ${next.version}, ${next.statement}, ${next.horizonYears}, ${next.principlesJson},
             ${next.outcomesJson}, 'draft', ${next.changeNote}, ${MANUAL_SOURCE_ID}, 1, ${opId}, ${now}, ${now})`,
-        sql`UPDATE life_vision_versions SET status = 'superseded', superseded_by = ${nextId}, updated_operation_id = ${opId}, updated_at = ${now} WHERE id = ${id} AND version_row = ${current.versionRow}`,
+        sql`UPDATE life_vision_versions SET status = 'superseded', superseded_by = ${nextId}, updated_operation_id = ${opId}, updated_at = ${now} WHERE id = ${id} AND version_row = ${current.versionRow} AND status <> 'superseded'`,
       ];
       if (finalStatus !== 'draft') {
         statements.push(
@@ -232,6 +232,9 @@ export async function updateVision(
       return {
         status: 201 as const,
         bodyJson: envelope(ctx.requestId, visionToDto(next)),
+        // Índice 1 = substituição da versão atual. `version_row` não muda ao substituir,
+        // então é o filtro por status que revela quem perdeu a corrida (409).
+        assertChangedAt: [1],
         statements,
       };
     },
