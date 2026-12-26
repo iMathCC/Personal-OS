@@ -3,7 +3,8 @@
  *
  * A auditoria precisa de identificadores, estados e metadados estruturados.
  * Texto livre (descrições, notas, nomes, tópicos e motivos) não é necessário
- * para reconstruir a operação e pode conter dados pessoais. `title` é mantido
+ * para reconstruir a operação e pode conter dados pessoais. A exceção são os
+ * motivos definidos pelo código (`AUDIT_REASONS`). `title` é mantido
  * com limite porque a linha do tempo usa esse campo para rotular eventos.
  */
 
@@ -35,6 +36,23 @@ const FREE_TEXT_KEYS = new Set([
   'topic',
 ]);
 
+/**
+ * Motivos escritos pelo próprio código. São os únicos valores de `reason` que
+ * chegam à auditoria; qualquer outro é tratado como texto livre e removido.
+ */
+const AUDIT_REASONS = ['stale', 'lru', 'recovery', 'user', 'expired_before_new_prepare'] as const;
+
+export type AuditReason = (typeof AUDIT_REASONS)[number];
+
+/** Snapshot com motivo definido pelo código; um motivo fora da lista não compila. */
+export function auditReasonJson(reason: AuditReason): string {
+  return JSON.stringify({ reason });
+}
+
+function isCodeReason(key: string, value: unknown): boolean {
+  return key === 'reason' && (AUDIT_REASONS as readonly unknown[]).includes(value);
+}
+
 function normalizedKey(key: string): string {
   return key.toLowerCase().replace(/[_-]/g, '');
 }
@@ -57,7 +75,7 @@ function sanitizeValue(value: unknown): unknown {
 
   const output: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value)) {
-    if (FREE_TEXT_KEYS.has(normalizedKey(key))) continue;
+    if (FREE_TEXT_KEYS.has(normalizedKey(key)) && !isCodeReason(key, item)) continue;
     output[key] =
       key === 'title' && typeof item === 'string'
         ? boundedString(item, MAX_TITLE_LENGTH)
