@@ -72,6 +72,8 @@ Cloudflare Worker ────────────────────�
 
 Cada módulo é uma pasta com `routes.ts`, `service.ts`, `repository.ts` e `schemas.ts` (quando aplicável). Módulos não importam repositórios uns dos outros; comunicação ocorre por serviços ou pelo domínio.
 
+O `planning/` é dividido por responsabilidade: `context.ts` (base comum), `vision.ts`, `strategic-areas.ts`, `strategic-goals.ts`, `cycles.ts`, `capacity.ts`, `prioritization.ts`, `scenarios.ts`, `intelligence.ts`, `reviews.ts` e `dashboard.ts`. Ali o `service.ts` só reexporta: rotas e testes importam dele, e o código novo entra no arquivo da responsabilidade.
+
 ```text
 apps/api/src/
   index.ts                 # entrypoint do Worker (fetch + scheduled)
