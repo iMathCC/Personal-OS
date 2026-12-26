@@ -3,7 +3,7 @@ import { OPPORTUNITY_STAGES, type OpportunityData } from '@personal-os/shared';
 import { EmptyState, ErrorPanel, LoadingPanel } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { localDateString } from '@/features/finance/money';
-import { failureMessage, useLifeResource } from '@/features/life/shared-helpers';
+import { failureMessage, isConflict, useLifeResource } from '@/features/life/shared-helpers';
 import { FIELD_CLASS } from '@/features/planning/fields';
 import { personalRecordsApi } from '@/lib/api';
 import { attentionFor, OPPORTUNITY_STAGE_LABEL, orderPipeline, type Attention } from './pipeline';
@@ -11,6 +11,7 @@ import { attentionFor, OPPORTUNITY_STAGE_LABEL, orderPipeline, type Attention } 
 interface Item {
   readonly key: string;
   readonly data: OpportunityData;
+  readonly version: number;
 }
 
 const ATTENTION_TEXT: Record<Exclude<Attention, null>, string> = {
@@ -23,7 +24,11 @@ const formatDate = (date: string) => date.split('-').reverse().join('/');
 export function Opportunities() {
   const state = useLifeResource(async (signal) => {
     const rows = await personalRecordsApi.list('opportunity', signal);
-    return rows.map((row) => ({ key: row.key, data: row.data as unknown as OpportunityData }));
+    return rows.map((row) => ({
+      key: row.key,
+      data: row.data as unknown as OpportunityData,
+      version: row.version,
+    }));
   }, []);
   const [editing, setEditing] = useState<Item | 'new' | null>(null);
   const today = localDateString(new Date());
@@ -59,6 +64,7 @@ export function Opportunities() {
         <OpportunityForm
           item={editing === 'new' ? null : editing}
           onDone={done}
+          onConflict={state.reload}
           onCancel={() => setEditing(null)}
         />
       )}
@@ -104,11 +110,13 @@ export function Opportunities() {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setEditing({ key: item.key, data: item.data })}
+                    onClick={() =>
+                      setEditing({ key: item.key, data: item.data, version: item.version })
+                    }
                   >
                     Editar
                   </Button>
-                  <ArchiveButton itemKey={item.key} onDone={state.reload} />
+                  <ArchiveButton itemKey={item.key} version={item.version} onDone={state.reload} />
                 </div>
               </li>
             );
@@ -119,7 +127,15 @@ export function Opportunities() {
   );
 }
 
-function ArchiveButton({ itemKey, onDone }: { itemKey: string; onDone: () => void }) {
+function ArchiveButton({
+  itemKey,
+  version,
+  onDone,
+}: {
+  itemKey: string;
+  version: number;
+  onDone: () => void;
+}) {
   const [error, setError] = useState<string | null>(null);
   return (
     <>
@@ -129,9 +145,15 @@ function ArchiveButton({ itemKey, onDone }: { itemKey: string; onDone: () => voi
         onClick={() => {
           if (!window.confirm('Remover esta oportunidade da lista?')) return;
           personalRecordsApi
-            .archive('opportunity', itemKey, crypto.randomUUID())
+            .archive('opportunity', itemKey, crypto.randomUUID(), version)
             .then(onDone)
-            .catch((cause: unknown) => setError(failureMessage(cause)));
+            .catch((cause: unknown) => {
+              if (!isConflict(cause)) return setError(failureMessage(cause));
+              setError(
+                'Esta oportunidade mudou em outra aba e não foi removida. Confira a versão atual antes de remover.',
+              );
+              onDone();
+            });
         }}
       >
         Remover
@@ -148,13 +170,17 @@ function ArchiveButton({ itemKey, onDone }: { itemKey: string; onDone: () => voi
 function OpportunityForm({
   item,
   onDone,
+  onConflict,
   onCancel,
 }: {
   item: Item | null;
   onDone: () => void;
+  onConflict: () => void;
   onCancel: () => void;
 }) {
   const d = item?.data;
+  // Versão em que o formulário se baseia: só muda quando o usuário é avisado do conflito.
+  const [version, setVersion] = useState(item?.version);
   const [company, setCompany] = useState(d?.company ?? '');
   const [role, setRole] = useState(d?.role ?? '');
   const [stage, setStage] = useState<OpportunityData['stage']>(d?.stage ?? 'interesse');
@@ -166,6 +192,23 @@ function OpportunityForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const orNull = (value: string) => (value.trim() === '' ? null : value.trim());
+
+  /** Avisa e mantém o que foi digitado; a versão atual aparece na lista e salvar de novo a substitui. */
+  async function conflicted(key: string) {
+    try {
+      const rows = await personalRecordsApi.list('opportunity');
+      const current = rows.find((row) => row.key === key);
+      setVersion(current?.version);
+      setError(
+        current === undefined
+          ? 'Esta oportunidade foi removida em outra aba. O que você digitou foi mantido; salve de novo para recriá-la.'
+          : 'Esta oportunidade mudou em outra aba. O que você digitou foi mantido; confira a versão atual na lista e salve de novo para substituí-la.',
+      );
+      onConflict();
+    } catch (cause) {
+      setError(failureMessage(cause));
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -188,10 +231,12 @@ function OpportunityForm({
         item?.key ?? crypto.randomUUID(),
         data,
         crypto.randomUUID(),
+        version,
       );
       onDone();
     } catch (cause) {
-      setError(failureMessage(cause));
+      if (isConflict(cause) && item !== null) await conflicted(item.key);
+      else setError(failureMessage(cause));
     } finally {
       setBusy(false);
     }

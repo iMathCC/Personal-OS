@@ -24,6 +24,11 @@ export function failureMessage(error: unknown): string {
   return 'Não foi possível concluir a operação.';
 }
 
+/** 409: o registro mudou em outra aba ou dispositivo depois de carregado aqui. */
+export function isConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'CONFLICT';
+}
+
 export function newIdempotencyKey(): string {
   return crypto.randomUUID();
 }

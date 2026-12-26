@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import type { ReadingNoteDto, ReadingSessionDto } from '@personal-os/shared';
 import { Button } from '@/components/ui/button';
-import { failureMessage } from '@/features/life/shared-helpers';
+import { failureMessage, isConflict } from '@/features/life/shared-helpers';
 import { FIELD_CLASS } from '@/features/planning/fields';
 import { personalRecordsApi } from '@/lib/api';
-import type { ReviewData } from './review-data';
+import { loadReviewData, type ReviewData } from './review-data';
 import { dueNotes, nextReview, weeklyGoalProgress, type ReviewRating } from './review';
 
 export function ReviewAndGoal({
@@ -22,17 +22,42 @@ export function ReviewAndGoal({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [goalText, setGoalText] = useState(review.goal === null ? '' : String(review.goal));
+  // Versão em que o texto digitado se baseia: não acompanha recargas da tela, só gravações e avisos.
+  const [goalVersion, setGoalVersion] = useState(review.goalVersion);
+  const [rating, setRating] = useState(false);
   const due = dueNotes(notes, review.states, today);
   const progress = review.goal === null ? null : weeklyGoalProgress(sessions, review.goal, today);
 
-  async function rate(note: ReadingNoteDto, rating: ReviewRating) {
+  async function rate(note: ReadingNoteDto, value: ReviewRating) {
     setError(null);
+    setRating(true);
     try {
       await personalRecordsApi.save(
         'reading_review',
         note.id,
-        nextReview(review.states.get(note.id) ?? null, rating, today),
+        nextReview(review.states.get(note.id) ?? null, value, today),
         crypto.randomUUID(),
+        review.versions.get(note.id),
+      );
+      onChanged();
+    } catch (cause) {
+      if (isConflict(cause)) {
+        setError('A revisão desta nota já mudou em outra aba. A fila foi atualizada.');
+        onChanged();
+      } else setError(failureMessage(cause));
+    } finally {
+      setRating(false);
+    }
+  }
+
+  /** Avisa, mostra a meta atual e mantém o que foi digitado; salvar de novo substitui. */
+  async function goalConflict() {
+    try {
+      const current = await loadReviewData(new AbortController().signal);
+      setGoalVersion(current.goalVersion);
+      const now = current.goal === null ? '' : ` Agora ela é de ${current.goal} páginas.`;
+      setError(
+        `A meta mudou em outra aba.${now} O que você digitou foi mantido; salve de novo para substituir.`,
       );
       onChanged();
     } catch (cause) {
@@ -47,15 +72,18 @@ export function ReviewAndGoal({
       return setError('A meta deve ser um número inteiro de páginas entre 1 e 10000.');
     setError(null);
     try {
-      await personalRecordsApi.save(
+      const saved = await personalRecordsApi.save(
         'reading_goal',
         'weekly',
         { pagesPerWeek: pages },
         crypto.randomUUID(),
+        goalVersion,
       );
+      setGoalVersion(saved.version);
       onChanged();
     } catch (cause) {
-      setError(failureMessage(cause));
+      if (isConflict(cause)) await goalConflict();
+      else setError(failureMessage(cause));
     }
   }
 
@@ -102,13 +130,28 @@ export function ReviewAndGoal({
               <li key={note.id} className="space-y-2">
                 <p className="text-sm">{note.content}</p>
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" onClick={() => void rate(note, 'again')}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={rating}
+                    onClick={() => void rate(note, 'again')}
+                  >
                     Esqueci
                   </Button>
-                  <Button type="button" variant="outline" onClick={() => void rate(note, 'good')}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={rating}
+                    onClick={() => void rate(note, 'good')}
+                  >
                     Lembrei
                   </Button>
-                  <Button type="button" variant="outline" onClick={() => void rate(note, 'easy')}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={rating}
+                    onClick={() => void rate(note, 'easy')}
+                  >
                     Fácil
                   </Button>
                 </div>
