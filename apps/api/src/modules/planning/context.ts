@@ -76,6 +76,12 @@ type AuditAction =
   | 'passkey_add'
   | 'session_revoke';
 
+/**
+ * Auditoria incondicional: toda edição com `before` precisa declarar
+ * `assertChangedAt` no UPDATE. O guard aborta o lote quando nada mudou e, por
+ * rodar logo após o UPDATE, zera o `changes()` de que o modo condicional de
+ * `auditStatement` depende.
+ */
 export function audit(
   entityType: string,
   entityId: string,
@@ -84,18 +90,15 @@ export function audit(
   after: unknown,
   before?: unknown,
 ) {
-  return auditStatement(
-    {
-      entityType,
-      entityId,
-      action,
-      actorType: 'user',
-      actorId: ctx.subject,
-      ...(before === undefined ? {} : { beforeJson: JSON.stringify(before) }),
-      afterJson: JSON.stringify(after),
-      requestId: ctx.requestId,
-      ipHash: ctx.ipHash,
-    },
-    before !== undefined,
-  );
+  return auditStatement({
+    entityType,
+    entityId,
+    action,
+    actorType: 'user',
+    actorId: ctx.subject,
+    ...(before === undefined ? {} : { beforeJson: JSON.stringify(before) }),
+    afterJson: JSON.stringify(after),
+    requestId: ctx.requestId,
+    ipHash: ctx.ipHash,
+  });
 }
