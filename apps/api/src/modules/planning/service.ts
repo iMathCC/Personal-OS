@@ -47,6 +47,7 @@ import { cycleToDto, cycleOr404 } from './cycles';
 import { allocationsFrom, computeCapacity } from './capacity';
 import { declaredPriority, getPrioritization } from './prioritization';
 import { scenarioToDto } from './scenarios';
+import { reviewIntelligence } from './intelligence';
 export type { PlanningContext } from './context';
 export { getVision, listVisionHistory, createVision, updateVision } from './vision';
 export { listStrategicAreas, createStrategicArea, updateStrategicArea } from './strategic-areas';
@@ -55,6 +56,7 @@ export { listCycles, getCycle, createCycle, updateCycle, transitionCycle } from 
 export { getCapacityProfile, computeCapacity, saveCapacityProfile } from './capacity';
 export { getPrioritization } from './prioritization';
 export { simulate, compare, listScenarios, getScenario, createScenario } from './scenarios';
+export { getIntelligenceIntegration } from './intelligence';
 
 function reflectionList(value: string): QuarterlyReflectionDto {
   const object = parseObject(value);
@@ -251,44 +253,6 @@ export async function updateReview(
       };
     },
   );
-}
-
-/**
- * Usa o mesmo motor da Inteligência — nunca contagens aproximadas de auditoria —
- * para que visão, capacidade e revisão compartilhem os sinais reais do sistema.
- */
-async function intelligenceSignals(ctx: PlanningContext) {
-  const integration = await getIntelligenceIntegration(ctx);
-  return {
-    alerts: integration.alerts,
-    recommendations: integration.recommendations,
-    sourcesWithData: integration.sourcesWithData,
-    truncated: integration.truncated,
-    coverage: integration.coverage,
-  };
-}
-
-async function reviewIntelligence(ctx: PlanningContext) {
-  const { alerts, recommendations, sourcesWithData, truncated } = await intelligenceSignals(ctx);
-  return { alerts, recommendations, sourcesWithData, truncated };
-}
-
-export async function getIntelligenceIntegration(ctx: PlanningContext) {
-  const { getDashboard } = await import('../intelligence/service');
-  const dashboard = await getDashboard(ctx, { weeks: 4 });
-  return {
-    alerts: dashboard.alerts.length,
-    recommendations: dashboard.recommendations.length,
-    coverage: dashboard.coverage.sources.map((source) => source.key),
-    sourcesWithData: dashboard.sourcesWithData,
-    truncated: dashboard.truncated,
-    weeklyReviewWeeks: (await ctx.db.all(
-      sql`SELECT week_start AS "weekStart" FROM weekly_reviews ORDER BY week_start DESC LIMIT 10`,
-    )) as {
-      weekStart: string;
-    }[],
-    algorithms: dashboard.algorithms,
-  };
 }
 
 export async function getDashboard(ctx: PlanningContext): Promise<StrategyDashboardDto> {
