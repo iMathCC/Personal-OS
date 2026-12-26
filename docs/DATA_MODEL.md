@@ -512,7 +512,7 @@ Append-only; sem soft delete.
 
 **Append-only no banco:** as migrações `0001_audit_append_only.sql` e `0002_audit_no_replace.sql` criam triggers que bloqueiam `UPDATE`, `DELETE` e `INSERT OR REPLACE`. Triggers não capturam ator nem request ID: a aplicação continua obrigada a gravar esses campos no mesmo batch da mutação.
 
-**Conteúdo sensível:** `before_json`/`after_json` podem conter valores financeiros/saúde. Não logar em console; acesso ao audit é autenticado; retenção padrão 12 meses.
+**Conteúdo sensível:** `before_json`/`after_json` podem conter valores financeiros/saúde. Não logar em console; acesso ao audit é autenticado; sem limpeza automática (retenção de 12 meses pendente, ver §9).
 
 ---
 
@@ -946,7 +946,7 @@ Todos opcionais exceto `local_date`, para permitir registro rápido. A UI móvel
 | Dado | Retenção | Observação |
 | --- | --- | --- |
 | Entidades de domínio | Indefinida até exclusão | Soft delete por 30 dias |
-| `audit_log` | 12 meses (configurável) | Purge mensal; nunca contém tokens |
+| `audit_log` | Indefinida | Os 12 meses (D-13) não foram aprovados nem implementados; nunca contém tokens |
 | `sessions` | Expiração + 30 dias | Revogação imediata |
 | `auth_challenges` | 10 minutos | Purge no job de manutenção |
 | `idempotency_keys` | 24 horas | Espelho operacional; limpeza comum permitida |
