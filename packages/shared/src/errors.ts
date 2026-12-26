@@ -8,6 +8,7 @@ export const errorCodeSchema = z.enum([
   'VALIDATION_ERROR',
   'UNAUTHENTICATED',
   'FORBIDDEN',
+  'CSRF_TOKEN_INVALID',
   'NOT_FOUND',
   'METHOD_NOT_ALLOWED',
   'CONFLICT',

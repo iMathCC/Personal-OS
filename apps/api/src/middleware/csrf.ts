@@ -1,4 +1,4 @@
-import { forbidden, unauthenticated } from '@personal-os/domain';
+import { csrfTokenInvalid, forbidden, unauthenticated } from '@personal-os/domain';
 import { createMiddleware } from 'hono/factory';
 import type { AppEnv } from '../env';
 import {
@@ -39,7 +39,7 @@ export const originAndCsrf = createMiddleware<AppEnv>(async (c, next) => {
         headerToken,
       ))
     ) {
-      throw forbidden('Token CSRF inválido.');
+      throw csrfTokenInvalid();
     }
 
     c.set('csrfToken', headerToken);

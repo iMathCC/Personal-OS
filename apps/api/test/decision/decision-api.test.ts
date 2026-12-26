@@ -751,7 +751,7 @@ describe('Rotas de decisão (Delivery 18)', () => {
         skipCsrf: true,
       });
       expect(response.status).toBe(403);
-      await expectError(response, 'FORBIDDEN');
+      await expectError(response, 'CSRF_TOKEN_INVALID');
     });
 
     it('dismiss usa a versão atual e gera version 2 com auditoria before/after', async () => {

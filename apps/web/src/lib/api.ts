@@ -304,51 +304,57 @@ async function ensureCsrf(): Promise<string> {
   return csrfToken;
 }
 
-async function mutate<T>(
+/**
+ * Envia uma mutação. Outra aba que sai e entra de novo troca a sessão, e o token guardado nesta
+ * deixa de valer: só nessa recusa, busca um token novo e repete a requisição idêntica (mesmo corpo
+ * e mesma `Idempotency-Key`), uma única vez. A API recusa antes de executar, então nada foi gravado.
+ */
+async function send<T>(
   path: string,
-  body: unknown,
-  headers: Record<string, string> = {},
-  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'POST',
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  headers: Record<string, string>,
+  body?: string,
 ): Promise<T> {
-  const token = await ensureCsrf();
-  const response = await fetch(`/api/v1${path}`, {
-    method,
-    credentials: 'include',
-    headers: {
-      Accept: 'application/json',
-      // O servidor exige JSON em toda mutação (defesa em camadas); sem corpo, envia `{}`.
-      'Content-Type': 'application/json',
-      'X-CSRF-Token': token,
-      ...headers,
-    },
-    body: JSON.stringify(body ?? {}),
-  });
-  if (!response.ok) {
-    const error = await toApiError(response);
+  const attempt = async () =>
+    fetch(`/api/v1${path}`, {
+      method,
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        // O servidor exige JSON em toda mutação (defesa em camadas).
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': await ensureCsrf(),
+        ...headers,
+      },
+      ...(body === undefined ? {} : { body }),
+    });
+
+  let response = await attempt();
+  let error = response.ok ? null : await toApiError(response);
+  if (error?.status === 403 && error.code === 'CSRF_TOKEN_INVALID') {
+    csrfToken = null;
+    response = await attempt();
+    error = response.ok ? null : await toApiError(response);
+  }
+  if (error !== null) {
     notifyUnauthorized(path, error.status);
     throw error;
   }
   return ((await response.json()) as Envelope<T>).data;
 }
 
-async function remove<T>(path: string, headers: Record<string, string> = {}): Promise<T> {
-  const token = await ensureCsrf();
-  const response = await fetch(`/api/v1${path}`, {
-    method: 'DELETE',
-    credentials: 'include',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      'X-CSRF-Token': token,
-      ...headers,
-    },
-  });
-  if (!response.ok) {
-    const error = await toApiError(response);
-    notifyUnauthorized(path, error.status);
-    throw error;
-  }
-  return ((await response.json()) as Envelope<T>).data;
+function mutate<T>(
+  path: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'POST',
+): Promise<T> {
+  // Sem corpo, envia `{}`: o servidor exige JSON.
+  return send<T>(path, method, headers, JSON.stringify(body ?? {}));
+}
+
+function remove<T>(path: string, headers: Record<string, string> = {}): Promise<T> {
+  return send<T>(path, 'DELETE', headers);
 }
 
 export async function fetchHealth(signal?: AbortSignal): Promise<HealthResponse> {
