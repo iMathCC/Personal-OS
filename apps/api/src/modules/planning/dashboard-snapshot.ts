@@ -2,7 +2,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { batchSql } from '@personal-os/db';
 import { datasetFromPayloads, INTELLIGENCE_LIMITS, type Dataset } from '../intelligence/service';
-import type { PlanningContext } from './service';
+import type { PlanningContext } from './context';
 
 const READ_LIMIT = 200;
 const TASK_LIMIT = 2_000;
