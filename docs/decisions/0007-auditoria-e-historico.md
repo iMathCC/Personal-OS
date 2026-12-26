@@ -22,11 +22,11 @@ Não haverá event sourcing, replay de agregados ou barramento de eventos na v1.
 
 ## Ajustes aprovados na Tarefa 1.2 (Entrega 2)
 
-- `audit_log` passa a ser **append-only também no banco**: migrações `0001_audit_append_only.sql` e `0002_audit_no_replace.sql` bloqueiam `UPDATE`, `DELETE` e `INSERT OR REPLACE`. O serviço continua responsável por `actor`, `request_id` e `before/after` — triggers não substituem essa responsabilidade.
+- `audit_log` passa a ser **append-only também no banco**: migrações `0001_audit_append_only.sql` e `0002_audit_no_replace.sql` bloqueiam `UPDATE`, `DELETE` e `INSERT OR REPLACE`. O comentário da `0001` diz que o `REPLACE` já dispararia o gatilho de `DELETE`; no D1 isso não acontece, e é a `0002` que cobre esse caso (o comentário fica, porque migrations aplicadas são imutáveis). O serviço continua responsável por `actor`, `request_id` e `before/after` — triggers não substituem essa responsabilidade.
 - Metadados de auditoria seguem allowlist: sem tokens, credenciais, IP puro ou valores sensíveis; `ip_hash` exige SHA-256 com salt (64 caracteres).
 - O padrão `UPDATE ... WHERE version=?` + `INSERT ... SELECT ... WHERE changes()=1` no mesmo `db.batch()` foi validado em teste de integração, incluindo a demonstração de que o batch continua após uma escrita com zero linhas.
 
-**Estado de implementação (Entrega 3):** todas as mutações de auth (setup, login, logout, revogações, recuperação, consumo de challenge/código/token e anomalia de contador) gravam auditoria no mesmo batch. Testes de concorrência confirmam auditoria única por sessão criada e nenhuma auditoria órfã; logs estruturados de erro não incluem stack trace, SQL ou dados do usuário. Runbook de operações administrativas em `docs/operations/admin-recovery.md`.
+**Estado de implementação (Entrega 3):** todas as mutações de auth (setup, login, logout, revogações, recuperação, consumo de challenge/código/token e anomalia de contador no login) gravam auditoria no mesmo batch. Testes de concorrência confirmam auditoria única por sessão criada e nenhuma auditoria órfã; logs estruturados de erro não incluem stack trace, SQL ou dados do usuário. Runbook de operações administrativas em `docs/operations/admin-recovery.md`.
 
 ## Alternativas consideradas
 
@@ -41,7 +41,7 @@ Não haverá event sourcing, replay de agregados ou barramento de eventos na v1.
 
 **Positivas:** simplicidade, consultas diretas, histórico útil, menos bugs, custo baixo.
 
-**Negativas/riscos:** auditoria depende da camada de serviço (bypass SQL direto não é auditado); `before/after` pode conter PII (acesso restrito, retenção 12 meses); não há “viajar no tempo” para qualquer estado.
+**Negativas/riscos:** auditoria depende da camada de serviço (bypass SQL direto não é auditado); `before/after` pode conter PII (acesso restrito); a retenção de 12 meses foi proposta (D-13), mas não aprovada nem implementada: não há limpeza, e o gatilho que bloqueia `DELETE` a impediria; não há “viajar no tempo” para qualquer estado.
 
 ## Critérios de revisão
 

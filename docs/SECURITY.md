@@ -80,7 +80,7 @@ Justificativa:
 - RP ID e Origin configurados por ambiente (`RP_ID`, `ORIGIN`), nunca derivados de header.
 - Desafio aleatório ≥ 16 bytes, armazenado com TTL de 10 min, uso único.
 - Verificar `type`, `challenge`, `origin`, `rpIdHash`, flags (`UP` e `UV` exigidos), assinatura e contador. Exceções do `@simplewebauthn/server` (origin/RP ID/UP/UV/assinatura inválidos) são convertidas para `401 UNAUTHENTICATED`; nunca vazam como 500.
-- Contador zero ou crescente é aceito. Contador igual ou regressivo é **anomalia auditada** (`counter_anomaly`), preservando o último valor confiável em vez de rejeitar a autenticação legítima.
+- Contador zero ou crescente é aceito. Contador igual ou regressivo é **anomalia**: preserva o último valor confiável em vez de rejeitar a autenticação legítima. No login ela é auditada (`counter_anomaly`); na reautenticação, ainda não: só o valor confiável é preservado.
 - Múltiplas passkeys permitidas (ex.: celular + chave física) para evitar lockout.
 - Códigos de recuperação: 10 códigos de 128 bits, exibidos uma vez, armazenados como SHA-256, uso único; usar um invalida todas as sessões e exige nova passkey.
 - Bootstrap: `SETUP_TOKEN` secreto e de alta entropia; endpoint desabilitado após `setup_completed_at`.
@@ -100,9 +100,9 @@ Justificativa:
 ### 2.4 CSRF
 
 - `SameSite=Lax` reduz risco, mas não é suficiente para todos os casos.
-- Toda mutação exige `Origin` presente e igual a uma allowlist explícita (`ORIGIN`/`ALLOWED_ORIGINS`).
+- Toda mutação exige `Origin` presente e igual a uma allowlist explícita (`ORIGIN`, que aceita várias origens separadas por vírgula).
   Quando `Origin` está ausente, `requestOrigin()` usa a origem do `Referer` como **fallback apenas dessa comparação**
-  (`apps/api/src/modules/auth/security.ts:62-77`); isso **não** dispensa o token CSRF, que continua obrigatório em
+  (`requestOrigin`, em `apps/api/src/modules/auth/security.ts`); isso **não** dispensa o token CSRF, que continua obrigatório em
   toda mutação. `Referer` nunca é aceito como substituto do token.
 - Token CSRF de 128 bits em cookie `pos_csrf` (não HttpOnly) + header `X-CSRF-Token`; comparação em tempo constante e verificação HMAC com `CSRF_SECRET`. O subject é o hash da sessão (`session:<hash>`) quando autenticado e `anon:<vid>` no pré-login, onde `pos_vid` é um cookie opaco de dispositivo.
 - `GET /auth/csrf` devolve o token do cookie `pos_csrf` se a assinatura valer para o subject atual; se estiver ausente, adulterado ou for de outro subject, emite um novo. Após setup/login/logout o subject muda e o cliente renova o token. O frontend guarda o token **apenas em memória** (nunca `localStorage`/`sessionStorage`).
@@ -118,14 +118,19 @@ Justificativa:
 | `POST /auth/setup/*` | 10 req + 5 falhas | 15 min por IP (hash) |
 | `POST /auth/recovery/verify` | 5 req | 5 min por IP (hash) |
 | `POST /auth/recovery/register/*` | 10 req | 5 min por IP (hash) |
+| `POST /auth/reauth/options` | 20 req | 15 min por usuário |
+| `POST /auth/reauth/verify` | 10 req + 5 falhas | 15 min por usuário |
+| `POST /auth/passkeys/add/*` | 10 req + 5 falhas | 15 min por usuário |
+| `PATCH`/`DELETE /auth/passkeys/:id` | 20 req | 15 min por usuário |
+| `POST /auth/recovery/regenerate/*` | 5 req + 3 falhas | 15 min por usuário |
+| `POST /auth/logout-all`, `DELETE /auth/sessions/:id` | 20 req | 15 min por usuário |
 | Leituras autenticadas | 600 req | 1 min por usuário |
 | Escritas autenticadas | 300 req | 1 min por usuário |
 
-**Estado atual (Entrega 9):** os limites acima estão implementados nas rotas `/auth/*`. As rotas `/studies/*`
-hoje contam apenas com sessão válida, validação Zod e proteção DDoS de rede da Cloudflare — **não** há limite de
-aplicação por usuário nelas. As linhas “leituras/escritas autenticadas” descrevem a política pensada para rotas
-protegidas em geral, mas ainda não são aplicadas a `/studies/*`. Adicionar esse limite é mudança de comportamento
-e depende de decisão separada; não foi feito nesta entrega.
+Os valores vêm de `RATE_LIMIT_RULES` (`packages/domain/src/rate-limit.ts`). As duas últimas linhas valem para todas as
+rotas de `LIMITED_PATH_PREFIXES` (`apps/api/src/middleware/rate-limit.ts`), inclusive `/studies/*`; as linhas de `/auth/*`
+têm contador próprio. Sem sessão, rotas fora de `/auth` respondem `401` antes de contar, e `/health` e `/auth/csrf` não têm
+limite.
 
 Implementação em D1 (`rate_limits`), janela fixa com upsert atómico; contadores de falha usam a chave `failure:<prefix>:<id>` na mesma tabela. Respostas excedentes retornam `429` com `Retry-After`. **Falha fechada:** se o D1 não responder em qualquer etapa da verificação/gravação, a rota responde `503 DEPENDENCY_UNAVAILABLE` — inclusive leituras. Cloudflare fornece proteção DDoS de rede, mas não substitui limites de aplicação. Somente `CF-Connecting-IP` é confiável como IP do cliente; IP e UA são salvos como hash com salt (`IP_HASH_SALT`). Exportação/importação e limite global por IP ainda não implementados (Fases posteriores).
 
@@ -187,7 +192,7 @@ upgrade-insecure-requests;
 
 ### 5.1 Atomicidade em autenticação
 
-- Mutação de auth e sua linha de `audit_log` são sempre enviadas no mesmo `db.batch()`; nunca há gravação sem auditoria.
+- Mutação de auth e sua linha de `audit_log` são sempre enviadas no mesmo `db.batch()`. A exceção é operacional: a atualização de `last_seen_at` (`touchSession`, no máximo 1×/hora) e os contadores de rate limit não geram auditoria.
 - Uso único de challenge, código de recuperação e `recoveryToken` é garantido por `INSERT` de guard em `idempotency_keys` (chave primária) + `UPDATE ... WHERE consumed_at IS NULL` com verificação de `changes()`. Violação de `UNIQUE` é traduzida para `409 CONFLICT`, nunca 500.
 - O limite de 10 sessões usa guard SQL condicional no mesmo batch da criação; revogações LRU e suas auditorias atômicas acompanham a nova sessão.
 - Testes de concorrência cobrem challenge duplo, código duplo e 14 logins simultâneos, verificando no banco o consumo único, a contagem de sessões e a correspondência um-para-um com a auditoria.

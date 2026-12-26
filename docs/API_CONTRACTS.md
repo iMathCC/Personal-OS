@@ -108,7 +108,7 @@ Erro:
 ### 1.7 Segurança de transporte
 
 - HTTPS obrigatório; HSTS.
-- Same-origin apenas; sem CORS por padrão. `Origin` é comparado com uma allowlist explícita (`ORIGIN`/`ALLOWED_ORIGINS`), nunca derivado de header confiável.
+- Same-origin apenas; sem CORS por padrão. `Origin` é comparado com uma allowlist explícita (`ORIGIN`, que aceita várias origens separadas por vírgula), nunca derivado de header confiável.
 - Mutações (`POST`/`PUT`/`PATCH`/`DELETE`) exigem `Content-Type: application/json`, `Origin` da allowlist e header `X-CSRF-Token` válido; `GET`/`HEAD`/`OPTIONS` são isentos.
 - Cookies: `__Host-pos_session` (HttpOnly, Secure, SameSite=Lax, Path=/, sem `Domain`, 90 dias), `pos_csrf` (não HttpOnly, Secure, SameSite=Lax) e `pos_vid` (opaco, Secure, SameSite=Lax; complementa o subject do CSRF pré-sessão).
 - Limites excedidos retornam `429 RATE_LIMITED` com header `Retry-After` (segundos). Se o D1 não responder, rotas de auth falham fechado com `503 DEPENDENCY_UNAVAILABLE`.
@@ -262,10 +262,16 @@ Códigos antigos permanecem válidos até confirmação bem-sucedida. Confirmaç
 | `POST /auth/setup/*` | 10 req + 5 falhas | 15 min por IP |
 | `POST /auth/recovery/verify` | 5 req | 5 min por IP |
 | `POST /auth/recovery/register/*` | 10 req | 5 min por IP |
+| `POST /auth/reauth/options` | 20 req | 15 min por usuário |
+| `POST /auth/reauth/verify` | 10 req + 5 falhas | 15 min por usuário |
+| `POST /auth/passkeys/add/*` | 10 req + 5 falhas | 15 min por usuário |
+| `PATCH`/`DELETE /auth/passkeys/:id` | 20 req | 15 min por usuário |
+| `POST /auth/recovery/regenerate/*` | 5 req + 3 falhas | 15 min por usuário |
+| `POST /auth/logout-all`, `DELETE /auth/sessions/:id` | 20 req | 15 min por usuário |
 | Leituras autenticadas | 600 req | 1 min por usuário |
 | Escritas autenticadas | 300 req | 1 min por usuário |
 
-Excedeu → `429 RATE_LIMITED` com `Retry-After`. IP/UA são armazenados como hash com salt; `pos_vid` complementa o subject do CSRF no pré-login. Reauth/passkey/recovery rotation usam limites autenticados genéricos; avaliar limites específicos se abuso for observado.
+Excedeu → `429 RATE_LIMITED` com `Retry-After`. IP/UA são armazenados como hash com salt; `pos_vid` complementa o subject do CSRF no pré-login.
 
 ---
 
