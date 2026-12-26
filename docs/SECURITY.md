@@ -105,7 +105,7 @@ Justificativa:
   (`apps/api/src/modules/auth/security.ts:62-77`); isso **não** dispensa o token CSRF, que continua obrigatório em
   toda mutação. `Referer` nunca é aceito como substituto do token.
 - Token CSRF de 128 bits em cookie `pos_csrf` (não HttpOnly) + header `X-CSRF-Token`; comparação em tempo constante e verificação HMAC com `CSRF_SECRET`. O subject é o hash da sessão (`session:<hash>`) quando autenticado e `anon:<vid>` no pré-login, onde `pos_vid` é um cookie opaco de dispositivo.
-- `GET /auth/csrf` emite o token anônimo; após setup/login/logout o subject muda e o cliente renova o token. O frontend guarda o token **apenas em memória** (nunca `localStorage`/`sessionStorage`).
+- `GET /auth/csrf` devolve o token do cookie `pos_csrf` se a assinatura valer para o subject atual; se estiver ausente, adulterado ou for de outro subject, emite um novo. Após setup/login/logout o subject muda e o cliente renova o token. O frontend guarda o token **apenas em memória** (nunca `localStorage`/`sessionStorage`).
 - Requisições `GET/HEAD/OPTIONS` são isentas e não mudam estado.
 - Mutações exigem `Content-Type: application/json`; qualquer outro valor é recusado com `403 FORBIDDEN`.
 

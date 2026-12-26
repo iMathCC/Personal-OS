@@ -40,6 +40,7 @@ function serviceContext(c: Parameters<typeof jsonOk>[0]): RequestContext {
     posVid: c.get('posVid'),
     session: c.get('session'),
     sessionTokenHash: c.get('sessionTokenHash'),
+    csrfToken: c.get('csrfToken'),
   };
 }
 
