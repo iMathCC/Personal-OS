@@ -111,8 +111,9 @@ async function objectivesFor(
     WHERE o.cycle_id = ${cycleId}
     ORDER BY o.is_priority DESC, g.title ASC
     LIMIT ${READ_LIMIT}
-  `)) as PlanningCycleDto['objectives'];
-  return rows;
+  `)) as (Omit<PlanningCycleDto['objectives'][number], 'isPriority'> & { isPriority: number })[];
+  // O SQLite guarda booleano como 0/1; o contrato exige booleano.
+  return rows.map((row) => ({ ...row, isPriority: row.isPriority === 1 }));
 }
 
 async function cycleDto(ctx: PlanningContext, row: CycleJoinRow): Promise<PlanningCycleDto> {
@@ -217,13 +218,14 @@ async function assertProjectsExist(ctx: PlanningContext, ids: readonly string[])
 export async function listCycles(
   ctx: PlanningContext,
   status?: CycleStatus,
+  limit: number = READ_LIMIT,
 ): Promise<PlanningCycleDto[]> {
   const rows = (await ctx.db
     .select(CYCLE_FIELDS)
     .from(planningCycles)
     .where(status === undefined ? undefined : eq(planningCycles.status, status))
     .orderBy(sql`${planningCycles.startDate} DESC`)
-    .limit(READ_LIMIT)) as CycleJoinRow[];
+    .limit(limit)) as CycleJoinRow[];
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
   const idList = sql.join(
@@ -356,7 +358,11 @@ export async function updateCycle(
         await assertNoIncompatibleOverlap(ctx, start, end, id);
         await assertGoalsExist(ctx, input.goalIds ?? []);
         await assertGoalsExist(ctx, input.priorityGoalIds ?? []);
-        assertPrioritySubset(input.goalIds ?? [], input.priorityGoalIds ?? []);
+        if (input.priorityGoalIds !== undefined) {
+          const goalIds =
+            input.goalIds ?? (await objectivesFor(ctx, id)).map((objective) => objective.goalId);
+          assertPrioritySubset(goalIds, input.priorityGoalIds);
+        }
         await assertProjectsExist(ctx, input.priorityProjects ?? []);
       },
     },
@@ -408,6 +414,17 @@ export async function updateCycle(
         for (const goalId of new Set(input.goalIds)) {
           statements.push(
             sql`INSERT INTO planning_cycle_objectives (cycle_id, goal_id, is_priority) VALUES (${id}, ${goalId}, ${priorityIds.has(goalId) ? 1 : 0})`,
+          );
+        }
+      } else if (input.priorityGoalIds !== undefined) {
+        // Só as prioridades mudam; o guard de versão garante que as metas validadas
+        // são as mesmas que estão gravadas.
+        statements.push(
+          sql`UPDATE planning_cycle_objectives SET is_priority = 0 WHERE cycle_id = ${id}`,
+        );
+        for (const goalId of new Set(input.priorityGoalIds)) {
+          statements.push(
+            sql`UPDATE planning_cycle_objectives SET is_priority = 1 WHERE cycle_id = ${id} AND goal_id = ${goalId}`,
           );
         }
       }

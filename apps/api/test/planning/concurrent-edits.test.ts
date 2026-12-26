@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../src/app';
 import { ORIGIN, type Client } from '../auth/helpers';
-import { all, first, testDb } from '../db/helpers';
+import { all, testDb } from '../db/helpers';
 import {
   CAREER_AREA,
   expectError,
@@ -30,6 +30,8 @@ const TABLES = [
   'planning_cycles',
   'planning_cycle_objectives',
   'planning_cycle_reviews',
+  'capacity_profiles',
+  'capacity_unavailability',
   'audit_log',
   'idempotency_keys',
 ];
@@ -65,7 +67,7 @@ interface Edit {
   method: 'POST' | 'PATCH';
   path: string;
   json: unknown;
-  version: number;
+  version?: number;
 }
 
 describe('edições simultâneas em Planning', () => {
@@ -76,7 +78,7 @@ describe('edições simultâneas em Planning', () => {
   });
 
   /** Confere que a perdedora recebe 409 e que o banco fica como a vencedora deixou. */
-  async function expectLoserRejected(winner: Edit, loser: Edit): Promise<void> {
+  async function expectLoserRejected(winner: Edit, loser: Edit, message = CONFLICT): Promise<void> {
     let afterWinner: Record<string, unknown[]> | undefined;
     const response = await app.request(
       `${ORIGIN}/api/v1/planning${loser.path}`,
@@ -93,13 +95,13 @@ describe('edições simultâneas em Planning', () => {
             .join('; '),
           'X-CSRF-Token': client.csrf,
           'Idempotency-Key': 'perdedora',
-          'If-Match': String(loser.version),
+          ...(loser.version === undefined ? {} : { 'If-Match': String(loser.version) }),
         },
         body: JSON.stringify(loser.json),
       },
       envWithHook(async () => {
         const won = await mutate(client, winner.method, winner.path, winner.json, {
-          version: winner.version,
+          ...(winner.version === undefined ? {} : { version: winner.version }),
           key: 'vencedora',
         });
         expect(won.status, await won.clone().text()).toBeLessThan(300);
@@ -107,7 +109,7 @@ describe('edições simultâneas em Planning', () => {
       }),
     );
     expect(afterWinner, 'a corrida não aconteceu').toBeDefined();
-    await expectError(response, 409, 'CONFLICT', CONFLICT);
+    await expectError(response, 409, 'CONFLICT', message);
     expect(await databaseState()).toEqual(afterWinner);
   }
 
@@ -135,8 +137,7 @@ describe('edições simultâneas em Planning', () => {
 
   it('meta estratégica', async () => {
     await success(await mutate(client, 'POST', '/goals', { goalId: GOAL_A }), 201);
-    const { id } = await first<{ id: string }>('SELECT id FROM strategic_goals');
-    const edit = { method: 'PATCH', path: `/goals/${id}`, version: 1 } as const;
+    const edit = { method: 'PATCH', path: `/goals/${GOAL_A}`, version: 1 } as const;
     await expectLoserRejected(
       { ...edit, json: { importance: 5 } },
       { ...edit, json: { importance: 1 } },
@@ -175,6 +176,39 @@ describe('edições simultâneas em Planning', () => {
       },
       { method: 'PATCH', path: `/cycles/${id}`, json: { goalIds: [] }, version: 1 },
     );
+  });
+
+  it('ciclo: só prioridades não sobrescreve as metas da vencedora', async () => {
+    const id = await createCycle();
+    const edit = { method: 'PATCH', path: `/cycles/${id}`, version: 1 } as const;
+    await expectLoserRejected(
+      { ...edit, json: { goalIds: [GOAL_A, GOAL_B], priorityGoalIds: [GOAL_B] } },
+      { ...edit, json: { priorityGoalIds: [GOAL_A] } },
+    );
+  });
+
+  describe('perfil de capacidade', () => {
+    const edit = (weeklyMinutes: number, version?: number): Edit => ({
+      method: 'POST',
+      path: '/capacity/profile',
+      json: {
+        weeklyMinutes,
+        contingencyPercent: 10,
+        allocations: [],
+        unavailability: [{ from: '2026-12-08', to: '2026-12-08' }],
+      },
+      ...(version === undefined ? {} : { version }),
+    });
+
+    it('substituição do perfil ativo', async () => {
+      const first = edit(100);
+      await success(await mutate(client, first.method, first.path, first.json), 201);
+      await expectLoserRejected(edit(200, 1), edit(300, 1));
+    });
+
+    it('primeiro perfil criado por duas requisições', async () => {
+      await expectLoserRejected(edit(200), edit(300), 'Recurso já existe.');
+    });
   });
 
   it('revisão do ciclo', async () => {

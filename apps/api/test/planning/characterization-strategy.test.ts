@@ -151,9 +151,8 @@ describe('caracterização de Planning: visão, áreas e metas', () => {
       expect(history.truncated).toBe(true);
     });
 
-    // BUG 5 (comportamento atual, a corrigir em outro PR): editar um rascunho sem
-    // informar `status` ativa a visão, porque o padrão de updateVision é 'active'.
-    it('BUG 5: editar rascunho sem status o ativa', async () => {
+    it('editar sem status mantém o status atual, mesmo com outra visão ativa', async () => {
+      await success(await mutate(client, 'POST', '/vision', { statement: 'Ativa' }), 201);
       const draft = await success<Vision>(
         await mutate(client, 'POST', '/vision', { statement: 'Rascunho', status: 'draft' }),
         201,
@@ -168,28 +167,8 @@ describe('caracterização de Planning: visão, áreas e metas', () => {
         ),
         201,
       );
-      expect(edited.status).toBe('active');
-    });
-
-    // BUG 5, segunda parte: com outra visão ativa, a validação não vê o padrão
-    // 'active' e o erro vem do índice único, com o texto genérico.
-    it('BUG 5: com outra visão ativa, editar rascunho sem status dá erro genérico', async () => {
-      await success(await mutate(client, 'POST', '/vision', { statement: 'Ativa' }), 201);
-      const draft = await success<Vision>(
-        await mutate(client, 'POST', '/vision', { statement: 'Rascunho', status: 'draft' }),
-        201,
-      );
-      await expectError(
-        await mutate(client, 'PATCH', `/vision/${draft.id}`, { statement: 'X' }, { version: 1 }),
-        409,
-        'CONFLICT',
-        'Recurso já existe.',
-      );
-      // O lote é atômico: nada mudou.
-      expect(await all('SELECT status FROM life_vision_versions ORDER BY status')).toEqual([
-        { status: 'active' },
-        { status: 'draft' },
-      ]);
+      expect(edited).toMatchObject({ status: 'draft', version: 2, statement: 'Editado' });
+      expect(await get(client, '/vision')).toMatchObject({ statement: 'Ativa', status: 'active' });
     });
   });
 
@@ -386,14 +365,14 @@ describe('caracterização de Planning: visão, áreas e metas', () => {
           await mutate(
             client,
             'PATCH',
-            `/goals/${id}`,
+            `/goals/${GOAL_A}`,
             { visionId: vision.id, importance: 1 },
             { version: 1 },
           ),
           200,
         ),
       ).toEqual({
-        id,
+        goalId: GOAL_A,
         visionId: vision.id,
         horizon: 'long',
         importance: 1,
@@ -402,7 +381,7 @@ describe('caracterização de Planning: visão, áreas e metas', () => {
         version: 2,
       });
       await success(
-        await mutate(client, 'PATCH', `/goals/${id}`, { visionId: null }, { version: 2 }),
+        await mutate(client, 'PATCH', `/goals/${GOAL_A}`, { visionId: null }, { version: 2 }),
         200,
       );
       expect((await get<unknown[]>(client, '/goals'))[0]).toMatchObject({
@@ -425,7 +404,7 @@ describe('caracterização de Planning: visão, áreas e metas', () => {
 
     it('PATCH fixa os erros de versão e de visão inexistente', async () => {
       await success(await mutate(client, 'POST', '/goals', { goalId: GOAL_A }), 201);
-      const path = `/goals/${await strategicGoalId(GOAL_A)}`;
+      const path = `/goals/${GOAL_A}`;
       for (const options of [{}, { version: 9 }]) {
         await expectError(
           await mutate(client, 'PATCH', path, { importance: 2 }, options),
@@ -442,19 +421,29 @@ describe('caracterização de Planning: visão, áreas e metas', () => {
       );
     });
 
-    // BUG 2 (comportamento atual, a corrigir em outro PR): o PATCH exige o id
-    // interno de strategic_goals, que nenhuma leitura ou criação devolve. Com o
-    // único id que a API expõe (`goalId`), a resposta é 404.
-    it('BUG 2: a API não devolve o id que o PATCH exige', async () => {
-      const created = await success<Record<string, unknown>>(
+    it('PATCH recebe o goalId, o mesmo id que a API devolve, e não o id interno', async () => {
+      const created = await success<{ goalId: string }>(
         await mutate(client, 'POST', '/goals', { goalId: GOAL_A }),
         201,
       );
-      const [listed] = await get<Record<string, unknown>[]>(client, '/goals');
-      expect(created).not.toHaveProperty('id');
-      expect(listed).not.toHaveProperty('id');
+      await success(
+        await mutate(
+          client,
+          'PATCH',
+          `/goals/${created.goalId}`,
+          { importance: 2 },
+          { version: 1 },
+        ),
+        200,
+      );
       await expectError(
-        await mutate(client, 'PATCH', `/goals/${GOAL_A}`, { importance: 2 }, { version: 1 }),
+        await mutate(
+          client,
+          'PATCH',
+          `/goals/${await strategicGoalId(GOAL_A)}`,
+          { importance: 1 },
+          { version: 2 },
+        ),
         404,
         'NOT_FOUND',
         'Objetivo estratégico não encontrado.',
