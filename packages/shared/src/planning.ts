@@ -224,7 +224,6 @@ export const cycleListQuerySchema = z
   .object({
     status: cycleStatusSchema.optional(),
     limit: z.coerce.number().int().min(1).max(200).optional(),
-    cursor: z.string().max(512).optional(),
   })
   .strict();
 export type CycleListQuery = z.infer<typeof cycleListQuerySchema>;

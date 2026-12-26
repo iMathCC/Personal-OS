@@ -1065,13 +1065,13 @@ export const planningApi = {
   createStrategicGoal: (body: CreateStrategicGoalRequest, idempotencyKey: string) =>
     mutate<StrategicGoalDto>('/planning/goals', body, { 'Idempotency-Key': idempotencyKey }),
   updateStrategicGoal: (
-    id: string,
+    goalId: string,
     body: UpdateStrategicGoalRequest,
     idempotencyKey: string,
     version: number,
   ) =>
-    mutate<{ id: string; version: number }>(
-      `/planning/goals/${encodeURIComponent(id)}`,
+    mutate<{ goalId: string; version: number }>(
+      `/planning/goals/${encodeURIComponent(goalId)}`,
       body,
       { 'Idempotency-Key': idempotencyKey, 'If-Match': String(version) },
       'PATCH',

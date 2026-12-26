@@ -163,12 +163,12 @@ async function findVisionOr404(ctx: PlanningContext, id: string): Promise<void> 
 export async function updateStrategicGoal(
   ctx: PlanningContext,
   request: MutatingRequest,
-  id: string,
+  goalId: string,
   input: UpdateStrategicGoalRequest,
   expectedVersion: number | undefined,
 ): Promise<IdempotentResult> {
   const current = (
-    await ctx.db.select().from(strategicGoals).where(eq(strategicGoals.id, id)).limit(1)
+    await ctx.db.select().from(strategicGoals).where(eq(strategicGoals.goalId, goalId)).limit(1)
   )[0];
   return executeIdempotent(
     {
@@ -194,17 +194,17 @@ export async function updateStrategicGoal(
       };
       return {
         status: 200 as const,
-        bodyJson: envelope(ctx.requestId, { id, ...after }),
+        bodyJson: envelope(ctx.requestId, { goalId, ...after }),
         // Quem perde a corrida de versão aborta o lote inteiro (409), sem auditoria.
         assertChangedAt: [0],
         statements: [
           sql`UPDATE strategic_goals SET vision_id = ${after.visionId}, horizon = ${after.horizon}, importance = ${after.importance},
             review_cadence_days = ${after.reviewCadenceDays}, results_json = ${after.resultsJson},
             version = ${after.version}, updated_operation_id = ${opId}, updated_at = ${now}
-            WHERE id = ${id} AND version = ${current.version}`,
+            WHERE id = ${current.id} AND version = ${current.version}`,
           audit(
             'strategic_goal',
-            id,
+            current.id,
             'update',
             ctx,
             { importance: after.importance },
