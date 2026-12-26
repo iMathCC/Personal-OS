@@ -353,7 +353,7 @@ describe('API de Estratégia e Planejamento — Entrega 16', () => {
             allocations: [{ areaId: 'area-inexistente', percent: 100 }],
             unavailability: [],
           },
-          headers: { 'Idempotency-Key': 'capacity-bad-area' },
+          headers: { 'Idempotency-Key': 'capacity-bad-area', 'If-Match': '1' },
         })
       ).status,
     ).toBe(404);

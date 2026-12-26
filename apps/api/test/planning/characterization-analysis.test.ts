@@ -101,7 +101,8 @@ describe('caracterização de Planning: capacidade, análise, revisões e painel
         version: 1,
       });
       expect(await get(client, '/capacity/profile')).toEqual(one);
-      const two = await success<Identified>(await saveProfile({ weeklyMinutes: 300 }), 201);
+      const two = await success<Identified>(await saveProfile({ weeklyMinutes: 300 }, 1), 201);
+      expect(two.version).toBe(2);
       expect(await get(client, '/capacity/profile')).toEqual(two);
       expect(await all('SELECT id, is_active FROM capacity_profiles ORDER BY is_active')).toEqual([
         { id: one.id, is_active: 0 },
@@ -118,7 +119,7 @@ describe('caracterização de Planning: capacidade, análise, revisões e painel
           entityId: two.id,
           action: 'create',
           before: null,
-          after: { weeklyMinutes: 300, version: 1 },
+          after: { weeklyMinutes: 300, version: 2 },
         },
       ]);
     });
@@ -138,21 +139,28 @@ describe('caracterização de Planning: capacidade, análise, revisões e painel
         'Perfil de capacidade foi alterado por outra operação.',
       );
       await expectError(
-        await saveProfile({ allocations: [{ areaId: 'inexistente', percent: 100 }] }),
+        await saveProfile({ allocations: [{ areaId: 'inexistente', percent: 100 }] }, 1),
         404,
         'NOT_FOUND',
         'Área de alocação não encontrada.',
       );
     });
 
-    // BUG 4 (comportamento atual, a corrigir em outro PR): cada gravação cria um
-    // perfil com versão 1, então `If-Match: 1` de quem leu o perfil antigo passa.
-    it('BUG 4: If-Match não detecta perfil desatualizado', async () => {
+    it('com perfil ativo exige If-Match e recusa quem leu um perfil antigo', async () => {
       const stale = await success<Identified>(await saveProfile(), 201);
-      const current = await success<Identified>(await saveProfile({ weeklyMinutes: 300 }), 201);
-      expect(current.version).toBe(stale.version);
-      await success(await saveProfile({ weeklyMinutes: 900 }, stale.version), 201);
-      expect(await get(client, '/capacity/profile')).toMatchObject({ weeklyMinutes: 900 });
+      await success(await saveProfile({ weeklyMinutes: 300 }, stale.version), 201);
+      for (const version of [undefined, stale.version]) {
+        await expectError(
+          await saveProfile({ weeklyMinutes: 900 }, version),
+          409,
+          'CONFLICT',
+          'Perfil de capacidade foi alterado por outra operação.',
+        );
+      }
+      expect(await get(client, '/capacity/profile')).toMatchObject({
+        weeklyMinutes: 300,
+        version: 2,
+      });
     });
 
     it('usa a semana local por padrão, a área Vida como reserva e ignora bloqueadas', async () => {

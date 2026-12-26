@@ -80,22 +80,12 @@ describe('caracterização de Planning: ciclos', () => {
     );
   });
 
-  // BUG 1 (comportamento atual, a corrigir em outro PR): objectivesFor devolve
-  // `isPriority` como 0/1 e o DTO exige booleano, então a leitura por id de um
-  // ciclo com metas falha com 500. A listagem converte e funciona.
-  it('BUG 1: GET por id responde 500 quando o ciclo tem metas', async () => {
-    const cycle = await createCycle({ goalIds: [GOAL_A] });
-    const response = await client.request(`/planning/cycles/${cycle.id}`);
-    expect(response.status).toBe(500);
-    expect((await response.json()) as unknown).toMatchObject({
-      error: { code: 'INTERNAL_ERROR' },
-    });
-    expect((await get<Cycle[]>(client, '/cycles')).map((item) => item.id)).toEqual([cycle.id]);
+  it('GET por id devolve as metas com a prioridade como booleano', async () => {
+    const cycle = await createCycle({ goalIds: [GOAL_A, GOAL_B], priorityGoalIds: [GOAL_B] });
+    expect(await get(client, `/cycles/${cycle.id}`)).toEqual(cycle);
   });
 
-  // BUG 7 (comportamento atual, a corrigir em outro PR): `limit` é aceito na
-  // query de GET /cycles, mas listCycles não o recebe.
-  it('filtra por status; BUG 7: ignora limit', async () => {
+  it('filtra por status e respeita limit; cursor não faz parte do contrato', async () => {
     const older = await createCycle();
     const newer = await createCycle({ startDate: '2027-05-01', endDate: '2027-05-31' });
     await success(await transition(older.id, 'active', 1), 200);
@@ -103,7 +93,9 @@ describe('caracterização de Planning: ciclos', () => {
       (await get<Cycle[]>(client, `/cycles${query}`)).map((item) => item.id);
     expect(await ids('?status=active')).toEqual([older.id]);
     expect(await ids('?status=planned')).toEqual([newer.id]);
-    expect(await ids('?limit=1')).toEqual([newer.id, older.id]);
+    expect(await ids('')).toEqual([newer.id, older.id]);
+    expect(await ids('?limit=1')).toEqual([newer.id]);
+    expect((await client.request('/planning/cycles?cursor=x')).status).toBe(400);
   });
 
   it('fixa os erros de criação', async () => {
@@ -283,22 +275,37 @@ describe('caracterização de Planning: ciclos', () => {
     );
   });
 
-  // BUG 6 (comportamento atual, a corrigir em outro PR): a validação compara
-  // `priorityGoalIds` com o `goalIds` do corpo, não com as metas já gravadas.
-  it('BUG 6: PATCH só com priorityGoalIds dá 400 mesmo com a meta no ciclo', async () => {
+  it('PATCH só com priorityGoalIds muda as prioridades e mantém as metas do ciclo', async () => {
+    const cycle = await createCycle({ goalIds: [GOAL_A, GOAL_B], priorityGoalIds: [GOAL_A] });
+    const patch = (priorityGoalIds: string[], version: number) =>
+      mutate(client, 'PATCH', `/cycles/${cycle.id}`, { priorityGoalIds }, { version });
+    await success(await patch([GOAL_B], 1), 200);
+    expect(await objectives(cycle.id)).toEqual([
+      { goal_id: GOAL_A, is_priority: 0 },
+      { goal_id: GOAL_B, is_priority: 1 },
+    ]);
+    await success(await patch([], 2), 200);
+    expect(await objectives(cycle.id)).toEqual([
+      { goal_id: GOAL_A, is_priority: 0 },
+      { goal_id: GOAL_B, is_priority: 0 },
+    ]);
+  });
+
+  it('PATCH só com priorityGoalIds recusa meta que não está no ciclo', async () => {
     const cycle = await createCycle({ goalIds: [GOAL_A] });
     await expectError(
       await mutate(
         client,
         'PATCH',
         `/cycles/${cycle.id}`,
-        { priorityGoalIds: [GOAL_A] },
+        { priorityGoalIds: [GOAL_B] },
         { version: 1 },
       ),
       400,
       'VALIDATION_ERROR',
       'Metas prioritárias devem estar entre os objetivos do ciclo.',
     );
+    expect(await objectives(cycle.id)).toEqual([{ goal_id: GOAL_A, is_priority: 0 }]);
   });
 
   it('transições: resposta, auditoria e erros; ciclo encerrado não é editável', async () => {

@@ -180,7 +180,7 @@ export async function updateVision(
     ({ opId, now }) => {
       if (current === undefined) throw notFound('Visão não encontrada.');
       const nextId = newId();
-      const finalStatus = input.status ?? 'active';
+      const finalStatus = input.status ?? current.status;
       const values = visionValues({
         statement: input.statement === undefined ? current.statement : input.statement,
         horizonYears: input.horizonYears === undefined ? current.horizonYears : input.horizonYears,

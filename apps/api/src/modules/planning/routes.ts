@@ -193,12 +193,12 @@ planningRoutes.post('/goals', async (c) => {
   return idempotentResponse(c, await createStrategicGoal(await context(c), mutating(c), input));
 });
 
-planningRoutes.patch('/goals/:id', async (c) => {
+planningRoutes.patch('/goals/:goalId', async (c) => {
   const input = parseBodyRequest(c, updateStrategicGoalRequestSchema);
   const result = await updateStrategicGoal(
     await context(c),
     mutating(c),
-    c.req.param('id'),
+    c.req.param('goalId'),
     input,
     ifMatchVersion(c),
   );
@@ -209,7 +209,7 @@ planningRoutes.patch('/goals/:id', async (c) => {
 
 planningRoutes.get('/cycles', async (c) => {
   const query = parseQuery(c, cycleListQuerySchema);
-  return jsonOk(c, await listCycles(await context(c), query.status));
+  return jsonOk(c, await listCycles(await context(c), query.status, query.limit));
 });
 
 planningRoutes.get('/cycles/:id', async (c) => {

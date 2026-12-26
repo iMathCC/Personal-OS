@@ -184,9 +184,10 @@ export async function saveCapacityProfile(
     {
       ...mutationContext(ctx, request),
       validate: async () => {
-        if (expectedVersion !== undefined) {
-          if (current === undefined)
+        if (current === undefined) {
+          if (expectedVersion !== undefined)
             throw conflict('Perfil de capacidade não existe para versão informada.');
+        } else {
           assertVersion(
             expectedVersion,
             current.version,
@@ -213,7 +214,7 @@ export async function saveCapacityProfile(
         contingencyPercent: input.contingencyPercent,
         allocationsJson: JSON.stringify(input.allocations),
         preferencesJson: JSON.stringify(input.preferences ?? []),
-        version: 1,
+        version: (current?.version ?? 0) + 1,
         createdAt: now,
         updatedAt: now,
       };
@@ -234,11 +235,19 @@ export async function saveCapacityProfile(
             })),
           }),
         ),
+        // Só desativa o perfil que foi lido: quem perde a corrida aborta o lote (409).
+        // Sem perfil anterior, quem barra a segunda criação é o índice único do ativo.
+        ...(current === undefined ? {} : { assertChangedAt: [0] }),
         statements: [
-          sql`UPDATE capacity_profiles SET is_active = 0, updated_operation_id = ${opId}, updated_at = ${now} WHERE is_active = 1`,
+          ...(current === undefined
+            ? []
+            : [
+                sql`UPDATE capacity_profiles SET is_active = 0, updated_operation_id = ${opId}, updated_at = ${now}
+                  WHERE id = ${current.id} AND version = ${current.version} AND is_active = 1`,
+              ]),
           sql`INSERT INTO capacity_profiles
             (id, weekly_minutes, contingency_percent, allocations_json, preferences_json, is_active, source_id, version, created_operation_id, created_at, updated_at)
-            VALUES (${id}, ${after.weeklyMinutes}, ${after.contingencyPercent}, ${after.allocationsJson}, ${after.preferencesJson}, 1, ${MANUAL_SOURCE_ID}, 1, ${opId}, ${now}, ${now})`,
+            VALUES (${id}, ${after.weeklyMinutes}, ${after.contingencyPercent}, ${after.allocationsJson}, ${after.preferencesJson}, 1, ${MANUAL_SOURCE_ID}, ${after.version}, ${opId}, ${now}, ${now})`,
           ...input.unavailability.map(
             (row, index) => sql`INSERT INTO capacity_unavailability
             (id, profile_id, from_date, to_date, reason, minutes_per_day, created_at)
@@ -246,7 +255,7 @@ export async function saveCapacityProfile(
           ),
           audit('capacity_profile', id, 'create', ctx, {
             weeklyMinutes: after.weeklyMinutes,
-            version: 1,
+            version: after.version,
           }),
         ],
       };
