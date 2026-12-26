@@ -130,7 +130,7 @@ Fluxo com passkeys (WebAuthn). Desafios têm ≥ 16 bytes, TTL de 10 minutos e u
 
 | Método | Rota | Autenticação | Descrição |
 | --- | --- | --- | --- |
-| GET | `/auth/csrf` | não | Emite token CSRF anônimo (vinculado ao `pos_vid`) para o pré-login |
+| GET | `/auth/csrf` | não | Devolve o token CSRF da sessão ou, no pré-login, o anônimo (vinculado ao `pos_vid`) |
 | POST | `/auth/setup/options` | `X-Setup-Token` | Inicia bootstrap |
 | POST | `/auth/setup/verify` | `X-Setup-Token` | Cria conta, passkey, sessão e códigos |
 | POST | `/auth/login/options` | não | Inicia login discoverable (sem `allowCredentials`) |
@@ -155,7 +155,7 @@ Fluxo com passkeys (WebAuthn). Desafios têm ≥ 16 bytes, TTL de 10 minutos e u
 | GET | `/auth/sessions` | sessão | Lista de sessões |
 | DELETE | `/auth/sessions/:id` | sessão | Revoga sessão específica |
 
-`GET /auth/csrf` responde `{ csrfToken, posVid }` e atualiza o cookie `pos_csrf`. Após setup/login/logout o subject do token muda (`session:<hash>` ↔ `anon:<vid>`); o cliente deve chamar `GET /auth/csrf` novamente antes da próxima mutação. O token fica apenas em memória no frontend — nunca em `localStorage`/`sessionStorage`.
+`GET /auth/csrf` responde `{ csrfToken, posVid }` e atualiza o cookie `pos_csrf`. Se o cookie recebido já traz um token válido para o subject atual, devolve o mesmo token (abas da mesma sessão o compartilham); caso contrário, emite um novo. Após setup/login/logout o subject do token muda (`session:<hash>` ↔ `anon:<vid>`); o cliente deve chamar `GET /auth/csrf` novamente antes da próxima mutação. O token fica apenas em memória no frontend — nunca em `localStorage`/`sessionStorage`.
 
 ### 2.1 Primeiro acesso (bootstrap)
 

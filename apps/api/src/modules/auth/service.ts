@@ -91,6 +91,7 @@ import {
   hashWithSalt,
   randomToken,
   sha256Hex,
+  verifyCsrfToken,
 } from './security';
 
 const CHALLENGE_TTL_MS = 10 * 60 * 1000;
@@ -108,6 +109,8 @@ export interface RequestContext {
   posVid: string;
   session: SessionRow | null;
   sessionTokenHash: string | null;
+  /** Valor recebido no cookie `pos_csrf`; ainda não verificado. */
+  csrfToken: string | null;
 }
 
 interface UserSnapshot {
@@ -237,11 +240,14 @@ export class AuthService {
   }
 
   async csrf(): Promise<{ csrfToken: string; posVid: string }> {
+    const secret = this.ctx.env.CSRF_SECRET;
+    const subject = csrfSubject(this.ctx.sessionTokenHash, this.ctx.posVid);
+    const current = this.ctx.csrfToken;
+    // As abas dividem o cookie, mas cada uma guarda o token em memória: trocar um
+    // token ainda válido faria a outra aba receber 403.
+    const reusable = current !== null && (await verifyCsrfToken(secret, subject, current));
     return {
-      csrfToken: await createCsrfToken(
-        this.ctx.env.CSRF_SECRET,
-        csrfSubject(this.ctx.sessionTokenHash, this.ctx.posVid),
-      ),
+      csrfToken: reusable ? current : await createCsrfToken(secret, subject),
       posVid: this.ctx.posVid,
     };
   }
