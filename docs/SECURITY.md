@@ -223,6 +223,7 @@ upgrade-insecure-requests;
 - Coletar apenas o necessário para as funcionalidades.
 - `ip_hash` com salt (não armazenar IP puro) em sessões/auditoria.
 - `user_agent` resumido/hash.
+- Auditoria sem texto livre: `sanitizeAuditJson` remove descrições, notas e motivos digitados. Em `reason` ficam só os motivos definidos pelo código (`AUDIT_REASONS`), como `lru`, `stale` e `recovery`.
 - Retenção conforme DATA_MODEL §9; purga mensal.
 - Exportação não inclui tokens, sessões, challenges, rate limits ou segredos.
 - Exclusão de conta: procedimento documentado (purge após confirmação + export obrigatório).

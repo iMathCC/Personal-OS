@@ -1,4 +1,5 @@
 import {
+  auditReasonJson,
   assertRowChangedStatement,
   auditStatement,
   batchSql,
@@ -551,7 +552,7 @@ export class AuthService {
             entityId: id,
             action: 'session_revoke',
             actorType: 'system',
-            afterJson: JSON.stringify({ reason: 'stale' }),
+            afterJson: auditReasonJson('stale'),
           },
           true,
         ),
@@ -565,7 +566,7 @@ export class AuthService {
             action: 'session_revoke',
             actorType: 'user',
             actorId: stored.userId,
-            afterJson: JSON.stringify({ reason: 'lru' }),
+            afterJson: auditReasonJson('lru'),
           },
           true,
         ),
@@ -694,7 +695,7 @@ export class AuthService {
         action: 'session_revoke',
         actorType: 'system',
         actorId: code.userId,
-        afterJson: JSON.stringify({ reason: 'recovery' }),
+        afterJson: auditReasonJson('recovery'),
       }),
       insertRecoveryTokenStatement({
         id: newId(),
@@ -907,7 +908,7 @@ export class AuthService {
           action: 'session_revoke',
           actorType: 'user',
           actorId: session.userId,
-          afterJson: JSON.stringify({ reason: 'user' }),
+          afterJson: auditReasonJson('user'),
         },
         true,
       ),
@@ -1258,7 +1259,7 @@ export class AuthService {
           action: 'recovery_regenerate_cancel',
           actorType: 'system',
           actorId: session.userId,
-          afterJson: JSON.stringify({ reason: 'expired_before_new_prepare' }),
+          afterJson: auditReasonJson('expired_before_new_prepare'),
         }),
       ]);
     }
