@@ -5,6 +5,7 @@
 export type DomainErrorCode =
   | 'UNAUTHENTICATED'
   | 'FORBIDDEN'
+  | 'CSRF_TOKEN_INVALID'
   | 'NOT_FOUND'
   | 'CONFLICT'
   | 'VALIDATION_ERROR'
@@ -34,6 +35,11 @@ export function unauthenticated(message = 'Autenticação necessária.'): Domain
 
 export function forbidden(message = 'Acesso negado.'): DomainError {
   return new DomainError('FORBIDDEN', message);
+}
+
+/** Separado de `forbidden`: só esta falha se resolve buscando um token novo. */
+export function csrfTokenInvalid(message = 'Token CSRF inválido.'): DomainError {
+  return new DomainError('CSRF_TOKEN_INVALID', message);
 }
 
 export function notFound(message = 'Recurso não encontrado.'): DomainError {

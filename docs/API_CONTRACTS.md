@@ -61,7 +61,8 @@ Erro:
 | --- | --- | --- |
 | 400 | `VALIDATION_ERROR` | Corpo/params inválidos |
 | 401 | `UNAUTHENTICATED` | Sem sessão válida |
-| 403 | `FORBIDDEN` | CSRF/origem inválida, sessão sem permissão |
+| 403 | `FORBIDDEN` | Origem ou `Content-Type` inválido, sessão sem permissão |
+| 403 | `CSRF_TOKEN_INVALID` | Token CSRF ausente, inválido ou de outra sessão; o cliente web busca outro em `/auth/csrf` e repete a requisição uma única vez |
 | 404 | `NOT_FOUND` | Recurso inexistente ou soft-deleted |
 | 405 | `METHOD_NOT_ALLOWED` | Verbo não suportado |
 | 409 | `CONFLICT` | `version` desatualizada, unicidade, estado inválido |

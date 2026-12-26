@@ -257,7 +257,7 @@ describe('Rotas de adaptação (Delivery 27)', () => {
       skipCsrf: true,
     });
     expect(noCsrf.status).toBe(403);
-    await expectError(noCsrf, 'FORBIDDEN');
+    await expectError(noCsrf, 'CSRF_TOKEN_INVALID');
 
     const extra = await client.request('/adaptation/decisions', {
       method: 'POST',

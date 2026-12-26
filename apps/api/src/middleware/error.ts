@@ -68,6 +68,7 @@ export function classifyDataStoreFailure(err: unknown): DataStoreFailureCategory
 const STATUS_BY_DOMAIN_CODE: Record<DomainError['code'], ContentfulStatusCode> = {
   UNAUTHENTICATED: 401,
   FORBIDDEN: 403,
+  CSRF_TOKEN_INVALID: 403,
   NOT_FOUND: 404,
   CONFLICT: 409,
   VALIDATION_ERROR: 400,

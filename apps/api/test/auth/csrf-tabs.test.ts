@@ -102,24 +102,31 @@ describe('GET /auth/csrf não reaproveita token que não vale para a sessão', (
   });
 });
 
+async function expectCsrfError(response: Response): Promise<void> {
+  expect(response.status).toBe(403);
+  expect(await bodyOf(response)).toMatchObject({
+    error: { code: 'CSRF_TOKEN_INVALID', message: 'Token CSRF inválido.' },
+  });
+}
+
 describe('mutação com CSRF ausente ou inválido', () => {
   it('dá 403 sem o cabeçalho', async () => {
     const { client } = await performSetup();
     await fetchCsrf(client);
-    expect((await mutate(client, null)).status).toBe(403);
+    await expectCsrfError(await mutate(client, null));
   });
 
   it('dá 403 sem o cookie', async () => {
     const { client } = await performSetup();
     const token = await fetchCsrf(client);
     delete client.cookies[CSRF_COOKIE];
-    expect((await mutate(client, token)).status).toBe(403);
+    await expectCsrfError(await mutate(client, token));
   });
 
   it('dá 403 quando só o cabeçalho está adulterado', async () => {
     const { client } = await performSetup();
     const token = await fetchCsrf(client);
-    expect((await mutate(client, tamperSignature(token))).status).toBe(403);
+    await expectCsrfError(await mutate(client, tamperSignature(token)));
   });
 
   // Cookie e cabeçalho iguais não bastam: a assinatura e a sessão também contam.
@@ -127,7 +134,7 @@ describe('mutação com CSRF ausente ou inválido', () => {
     const { client } = await performSetup();
     const forged = tamperSignature(await fetchCsrf(client));
     client.cookies[CSRF_COOKIE] = forged;
-    expect((await mutate(client, forged)).status).toBe(403);
+    await expectCsrfError(await mutate(client, forged));
   });
 
   it('dá 403 quando cookie e cabeçalho trazem o token de outra sessão', async () => {
@@ -136,6 +143,24 @@ describe('mutação com CSRF ausente ou inválido', () => {
     expect((await loginWith(other, authenticator)).status).toBe(200);
     const foreign = await fetchCsrf(other);
     client.cookies[CSRF_COOKIE] = foreign;
-    expect((await mutate(client, foreign)).status).toBe(403);
+    await expectCsrfError(await mutate(client, foreign));
+  });
+
+  // O cliente só repete a requisição com este código; os outros 403 não podem usá-lo.
+  it.each([
+    ['origem errada', { Origin: 'https://evil.example' }, 'Origem não permitida.'],
+    ['Content-Type errado', { 'Content-Type': 'text/plain' }, 'Content-Type inválido.'],
+  ])('%s continua FORBIDDEN, mesmo com token inválido', async (_label, headers, message) => {
+    const { client } = await performSetup();
+    for (const token of [await fetchCsrf(client), 'invalido']) {
+      const response = await client.request('/auth/reauth/options', {
+        method: 'POST',
+        json: {},
+        skipCsrf: true,
+        headers: { ...headers, 'X-CSRF-Token': token },
+      });
+      expect(response.status).toBe(403);
+      expect(await bodyOf(response)).toMatchObject({ error: { code: 'FORBIDDEN', message } });
+    }
   });
 });
