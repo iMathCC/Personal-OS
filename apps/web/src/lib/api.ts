@@ -617,16 +617,27 @@ export const financeBudgetsApi = {
 export const personalRecordsApi = {
   list: (kind: PersonalRecordKind, signal?: AbortSignal) =>
     read<PersonalRecordDto[]>(`/personal-records?kind=${kind}`, signal),
-  save: (kind: PersonalRecordKind, key: string, data: object, idempotencyKey: string) =>
+  /** `version` é obrigatória na API quando o registro está ativo; omita ao criar. */
+  save: (
+    kind: PersonalRecordKind,
+    key: string,
+    data: object,
+    idempotencyKey: string,
+    version?: number,
+  ) =>
     mutate<{ kind: string; key: string; version: number }>(
       `/personal-records/${kind}/${encodeURIComponent(key)}`,
       { data },
-      { 'Idempotency-Key': idempotencyKey },
+      {
+        'Idempotency-Key': idempotencyKey,
+        ...(version === undefined ? {} : { 'If-Match': String(version) }),
+      },
       'PUT',
     ),
-  archive: (kind: PersonalRecordKind, key: string, idempotencyKey: string) =>
+  archive: (kind: PersonalRecordKind, key: string, idempotencyKey: string, version: number) =>
     remove<{ archived: boolean }>(`/personal-records/${kind}/${encodeURIComponent(key)}`, {
       'Idempotency-Key': idempotencyKey,
+      'If-Match': String(version),
     }),
 };
 

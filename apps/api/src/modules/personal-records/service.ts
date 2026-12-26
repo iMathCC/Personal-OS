@@ -1,6 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { auditStatement, newId, type Database } from '@personal-os/db';
-import { notFound, validationError } from '@personal-os/domain';
+import { conflict, notFound, validationError } from '@personal-os/domain';
 import {
   parsePersonalRecordData,
   type PersonalRecordDto,
@@ -56,6 +56,17 @@ async function findRow(ctx: PersonalRecordContext, kind: string, key: string) {
   return rows[0];
 }
 
+/**
+ * Registro ativo só muda com a versão atual. Criar e reativar não exigem versão, mas uma versão
+ * enviada precisa valer: quem editava algo removido em outra aba não o recria sem perceber.
+ */
+function assertVersion(existing: Row | undefined, expected: number | undefined): void {
+  if (expected === undefined && existing?.status !== 'active') return;
+  if (existing === undefined || Number(existing.version) !== expected) {
+    throw conflict('Registro foi alterado por outra operação.');
+  }
+}
+
 function base(ctx: PersonalRecordContext, request: MutatingRequest) {
   return {
     db: ctx.db,
@@ -76,6 +87,7 @@ export async function savePersonalRecord(
   kind: PersonalRecordKind,
   key: string,
   rawData: unknown,
+  expectedVersion: number | undefined,
 ): Promise<IdempotentResult> {
   const parsed = parsePersonalRecordData(kind, rawData);
   if (!parsed.success) throw validationError('Dados do registro inválidos.');
@@ -87,6 +99,7 @@ export async function savePersonalRecord(
       ...base(ctx, request),
       validate: async () => {
         existing = await findRow(ctx, kind, key);
+        assertVersion(existing, expectedVersion);
       },
     },
     ({ opId, now }) => {
@@ -104,24 +117,23 @@ export async function savePersonalRecord(
                 WHERE kind = ${kind} AND ref_id = ${key} AND version = ${existing.version}`,
             ];
       statements.push(
-        auditStatement(
-          {
-            entityType: 'personal_record',
-            entityId: `${kind}:${key}`,
-            action: existing === undefined ? 'create' : 'update',
-            actorType: 'user',
-            actorId: ctx.subject,
-            afterJson: JSON.stringify({ kind, key, version }),
-            requestId: ctx.requestId,
-            ipHash: ctx.ipHash,
-          },
-          existing !== undefined,
-        ),
+        auditStatement({
+          entityType: 'personal_record',
+          entityId: `${kind}:${key}`,
+          action: existing === undefined ? 'create' : 'update',
+          actorType: 'user',
+          actorId: ctx.subject,
+          afterJson: JSON.stringify({ kind, key, version }),
+          requestId: ctx.requestId,
+          ipHash: ctx.ipHash,
+        }),
       );
       return {
         status: existing === undefined ? (201 as const) : (200 as const),
         bodyJson: envelope(ctx.requestId, { kind, key, version }),
         statements,
+        // O lote aborta se outra gravação chegou antes; por isso a auditoria é incondicional.
+        assertChangedAt: existing === undefined ? [] : [0],
       };
     },
   );
@@ -133,6 +145,7 @@ export async function archivePersonalRecord(
   request: MutatingRequest,
   kind: PersonalRecordKind,
   key: string,
+  expectedVersion: number | undefined,
 ): Promise<IdempotentResult> {
   let existing: Row | undefined;
   return executeIdempotent(
@@ -143,6 +156,7 @@ export async function archivePersonalRecord(
         if (existing === undefined || existing.status !== 'active') {
           throw notFound('Registro não encontrado.');
         }
+        assertVersion(existing, expectedVersion);
       },
     },
     ({ opId, now }) => {
@@ -154,20 +168,18 @@ export async function archivePersonalRecord(
           sql`UPDATE personal_records SET status = 'archived', version = ${version},
             updated_operation_id = ${opId}, updated_at = ${now}
             WHERE kind = ${kind} AND ref_id = ${key} AND version = ${existing?.version ?? 0}`,
-          auditStatement(
-            {
-              entityType: 'personal_record',
-              entityId: `${kind}:${key}`,
-              action: 'delete',
-              actorType: 'user',
-              actorId: ctx.subject,
-              afterJson: JSON.stringify({ kind, key, version }),
-              requestId: ctx.requestId,
-              ipHash: ctx.ipHash,
-            },
-            true,
-          ),
+          auditStatement({
+            entityType: 'personal_record',
+            entityId: `${kind}:${key}`,
+            action: 'delete',
+            actorType: 'user',
+            actorId: ctx.subject,
+            afterJson: JSON.stringify({ kind, key, version }),
+            requestId: ctx.requestId,
+            ipHash: ctx.ipHash,
+          }),
         ],
+        assertChangedAt: [0],
       };
     },
   );
