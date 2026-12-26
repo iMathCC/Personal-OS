@@ -421,6 +421,9 @@ export async function updateCycle(
           version: after.version,
           status: after.status,
         }),
+        // Quem perde a corrida de versão aborta o lote inteiro (409): sem auditoria e
+        // sem regravar as metas do ciclo.
+        assertChangedAt: [0],
         statements,
       };
     },
@@ -455,6 +458,8 @@ export async function transitionCycle(
       return {
         status: 200 as const,
         bodyJson: envelope(ctx.requestId, { id, status: after.status, version: after.version }),
+        // Quem perde a corrida de versão aborta o lote inteiro (409), sem auditoria.
+        assertChangedAt: [0],
         statements: [
           sql`UPDATE planning_cycles SET status = ${after.status}, version = ${after.version},
             updated_operation_id = ${opId}, updated_at = ${now} WHERE id = ${id} AND version = ${current.version}`,

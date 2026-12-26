@@ -143,6 +143,8 @@ export async function updateStrategicArea(
       return {
         status: 200 as const,
         bodyJson: envelope(ctx.requestId, dto),
+        // Quem perde a corrida de versão aborta o lote inteiro (409), sem auditoria.
+        assertChangedAt: [0],
         statements: [
           sql`UPDATE strategic_area_profiles SET description = ${after.description}, importance = ${after.importance},
             status = ${after.status}, version = ${after.version}, updated_operation_id = ${opId}, updated_at = ${now}

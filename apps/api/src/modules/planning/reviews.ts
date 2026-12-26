@@ -210,6 +210,8 @@ export async function updateReview(
       return {
         status: 200 as const,
         bodyJson: envelope(ctx.requestId, reviewToDto(after, cycle.name)),
+        // Quem perde a corrida de versão aborta o lote inteiro (409), sem auditoria.
+        assertChangedAt: [0],
         statements: [
           sql`UPDATE planning_cycle_reviews SET reflections_json = ${after.reflectionsJson}, version = ${after.version},
             updated_operation_id = ${opId}, updated_at = ${now} WHERE id = ${existing.id} AND version = ${existing.version}`,
